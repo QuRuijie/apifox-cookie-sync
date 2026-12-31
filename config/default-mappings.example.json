@@ -1,59 +1,94 @@
 {
-  "schemaVersion": 2,
-  "note": "Apifox Cookie Sync 团队共享网址映射模板（不含任何个人 Cookie 或 Token，可在插件「映射配置 → 导入」中一键导入）",
+  "schemaVersion": 3,
+  "note": "Apifox Cookie Sync 共享网址映射模板（支持多对多，不含任何个人 Cookie 或 Token，可在插件「映射配置 → 导入」中一键导入）",
   "mappings": [
     {
-      "id": "example-app-prod",
-      "name": "示例系统 线上",
-      "sourceUrl": "https://app.example.com",
-      "sourceDomain": "app.example.com",
-      "pathPrefix": "",
-      "matchSubdomains": true,
-      "teamId": 100001,
-      "teamName": "示例团队",
-      "projectId": 1000001,
-      "projectName": "Example-App",
-      "environments": [
+      "id": "example-prod",
+      "name": "示例系统 正式环境",
+      "sources": [
         {
-          "id": 2000001,
-          "name": "正式环境",
-          "baseUrl": "https://app.example.com/api"
+          "sourceUrl": "https://app.example.com",
+          "sourceDomain": "app.example.com",
+          "pathPrefix": ""
         }
       ],
-      "variableName": "Cookie",
+      "matchSubdomains": true,
+      "targets": [
+        {
+          "teamId": 100001,
+          "teamName": "示例团队",
+          "projectId": 1000001,
+          "projectName": "Example-App",
+          "variableName": "Cookie",
+          "environments": [
+            {
+              "id": 2000001,
+              "name": "正式环境",
+              "baseUrl": "https://app.example.com/api"
+            }
+          ]
+        }
+      ],
       "cookieKeys": [],
       "autoSync": false,
       "enabled": true
     },
     {
-      "id": "example-app-nonprod",
-      "name": "示例系统 测试环境共用",
-      "sourceUrl": "https://dev.example.com",
-      "sourceDomain": "dev.example.com",
-      "pathPrefix": "",
-      "matchSubdomains": true,
-      "teamId": 100001,
-      "teamName": "示例团队",
-      "projectId": 1000001,
-      "projectName": "Example-App",
-      "environments": [
+      "id": "example-nonprod-shared",
+      "name": "Dev / QA 共用 Cookie（多对多示例）",
+      "sources": [
         {
-          "id": 2000002,
-          "name": "Dev环境",
-          "baseUrl": "https://dev.example.com/api"
+          "sourceUrl": "https://dev.example.com",
+          "sourceDomain": "dev.example.com",
+          "pathPrefix": ""
         },
         {
-          "id": 2000003,
-          "name": "QA环境",
-          "baseUrl": "https://qa.example.com/api"
-        },
-        {
-          "id": 2000004,
-          "name": "本地环境",
-          "baseUrl": "http://127.0.0.1:8080/api"
+          "sourceUrl": "https://qa.example.com",
+          "sourceDomain": "qa.example.com",
+          "pathPrefix": ""
         }
       ],
-      "variableName": "Cookie",
+      "matchSubdomains": true,
+      "targets": [
+        {
+          "teamId": 100001,
+          "teamName": "示例团队",
+          "projectId": 1000001,
+          "projectName": "Example-App",
+          "variableName": "Cookie",
+          "environments": [
+            {
+              "id": 2000002,
+              "name": "Dev环境",
+              "baseUrl": "https://dev.example.com/api"
+            },
+            {
+              "id": 2000003,
+              "name": "QA环境",
+              "baseUrl": "https://qa.example.com/api"
+            },
+            {
+              "id": 2000004,
+              "name": "本地环境",
+              "baseUrl": "http://127.0.0.1:8080/api"
+            }
+          ]
+        },
+        {
+          "teamId": 100001,
+          "teamName": "示例团队",
+          "projectId": 1000002,
+          "projectName": "Example-Admin",
+          "variableName": "cookie",
+          "environments": [
+            {
+              "id": 2000011,
+              "name": "Dev环境",
+              "baseUrl": "https://admin-dev.example.com/api"
+            }
+          ]
+        }
+      ],
       "cookieKeys": [],
       "autoSync": true,
       "enabled": true

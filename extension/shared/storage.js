@@ -1,5 +1,6 @@
 /**
- * Shared storage schema, URL/domain matching, and team config import/export helpers.
+ * Shared storage schema, many-to-many URL/target matching, and config import/export.
+ * Backward compatible with legacy single-URL / single-project mappings.
  * Never exports personal Apifox Access Token or Cookie values.
  */
 
@@ -30,9 +31,7 @@ export function parseSourcePattern(raw) {
     const u = new URL(hasScheme ? text : `https://${text}`);
     const domain = u.hostname.toLowerCase().replace(/^\.+/, '');
     const rawPath = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
-    const displayUrl = hasScheme
-      ? `${u.protocol}//${u.host}${rawPath}`
-      : `${domain}${rawPath}`;
+    const displayUrl = hasScheme ? `${u.protocol}//${u.host}${rawPath}` : `${domain}${rawPath}`;
     return {
       sourceUrl: displayUrl,
       sourceDomain: domain,
@@ -55,8 +54,98 @@ export function normalizeDomain(raw) {
   return parseSourcePattern(raw).sourceDomain;
 }
 
-export function urlMatchesRule(tabUrl, rule) {
-  if (!tabUrl || !/^https?:\/\//i.test(tabUrl)) return false;
+export function getRuleSources(rule) {
+  const list = Array.isArray(rule?.sources) && rule.sources.length > 0
+    ? rule.sources
+    : Array.isArray(rule?.sourceUrls) && rule.sourceUrls.length > 0
+      ? rule.sourceUrls
+      : rule?.sourceUrl || rule?.sourceDomain
+        ? [{ sourceUrl: rule.sourceUrl || rule.sourceDomain, pathPrefix: rule.pathPrefix }]
+        : [];
+
+  const seen = new Set();
+  const normalized = [];
+  for (const item of list) {
+    const rawStr = typeof item === 'string' ? item : item?.sourceUrl || item?.sourceDomain || '';
+    const parsed = parseSourcePattern(rawStr);
+    if (!parsed.sourceDomain) continue;
+    const pathPrefix =
+      typeof item === 'object' && item?.pathPrefix !== undefined
+        ? String(item.pathPrefix || '').trim()
+        : parsed.pathPrefix;
+    const dedupeKey = `${parsed.sourceDomain}${pathPrefix}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    normalized.push({
+      sourceUrl: parsed.sourceUrl,
+      sourceDomain: parsed.sourceDomain,
+      pathPrefix,
+    });
+  }
+  return normalized;
+}
+
+export function getRuleTargets(rule) {
+  const rawTargets =
+    Array.isArray(rule?.targets) && rule.targets.length > 0
+      ? rule.targets
+      : rule?.projectId
+        ? [
+            {
+              teamId: rule.teamId,
+              teamName: rule.teamName,
+              projectId: rule.projectId,
+              projectName: rule.projectName,
+              environments: rule.environments,
+              variableName: rule.variableName,
+            },
+          ]
+        : [];
+
+  const byProject = new Map();
+  for (const t of rawTargets) {
+    if (!t || !t.projectId) continue;
+    const projectId = Number(t.projectId);
+    const envs = Array.isArray(t.environments)
+      ? t.environments
+          .filter((e) => e && (e.id || e.name) && !String(e.name || '').toLowerCase().includes('mock'))
+          .map((e) => ({
+            id: e.id ? Number(e.id) : null,
+            name: String(e.name || '').trim(),
+            baseUrl: String(e.baseUrl || '').trim(),
+          }))
+      : [];
+    if (envs.length === 0) continue;
+
+    if (!byProject.has(projectId)) {
+      byProject.set(projectId, {
+        teamId: t.teamId ? Number(t.teamId) : null,
+        teamName: String(t.teamName || '').trim(),
+        projectId,
+        projectName: String(t.projectName || '').trim(),
+        variableName: String(t.variableName || rule?.variableName || 'Cookie').trim() || 'Cookie',
+        environments: envs,
+      });
+    } else {
+      // Merge environments if same project listed twice
+      const existing = byProject.get(projectId);
+      const envIds = new Set(existing.environments.map((e) => Number(e.id)));
+      for (const e of envs) {
+        if (!envIds.has(Number(e.id))) {
+          existing.environments.push(e);
+          envIds.add(Number(e.id));
+        }
+      }
+      if (!existing.teamName && t.teamName) {
+        existing.teamId = t.teamId ? Number(t.teamId) : existing.teamId;
+        existing.teamName = String(t.teamName).trim();
+      }
+    }
+  }
+  return Array.from(byProject.values());
+}
+
+function singleSourceMatchesUrl(tabUrl, source, matchSubdomains) {
   let parsed;
   try {
     parsed = new URL(tabUrl);
@@ -64,31 +153,51 @@ export function urlMatchesRule(tabUrl, rule) {
     return false;
   }
   const host = parsed.hostname.toLowerCase().replace(/^\.+/, '');
-  const ruleDomain = normalizeDomain(rule?.sourceDomain || rule?.sourceUrl);
+  const ruleDomain = normalizeDomain(source?.sourceDomain || source?.sourceUrl);
   if (!host || !ruleDomain) return false;
 
   const domainOk =
     host === ruleDomain ||
-    (rule.matchSubdomains !== false &&
+    (matchSubdomains !== false &&
       (host.endsWith(`.${ruleDomain}`) || ruleDomain.endsWith(`.${host}`)));
   if (!domainOk) return false;
 
-  const prefix = String(rule?.pathPrefix || '').trim();
+  const prefix = String(source?.pathPrefix || '').trim();
   if (prefix) {
     return parsed.pathname === prefix || parsed.pathname.startsWith(`${prefix}/`);
   }
   return true;
 }
 
+export function findMatchingSourceForUrl(tabUrl, rule) {
+  if (!tabUrl || !/^https?:\/\//i.test(tabUrl)) return null;
+  const sources = getRuleSources(rule);
+  for (const src of sources) {
+    if (singleSourceMatchesUrl(tabUrl, src, rule?.matchSubdomains !== false)) {
+      return src;
+    }
+  }
+  return null;
+}
+
+export function urlMatchesRule(tabUrl, rule) {
+  return Boolean(findMatchingSourceForUrl(tabUrl, rule));
+}
+
 export function cookieDomainMatchesRule(cookieDomain, rule) {
   const cDomain = normalizeDomain(cookieDomain);
-  const ruleDomain = normalizeDomain(rule?.sourceDomain || rule?.sourceUrl);
-  if (!cDomain || !ruleDomain) return false;
-  return (
-    cDomain === ruleDomain ||
-    ruleDomain.endsWith(`.${cDomain}`) ||
-    (rule.matchSubdomains !== false && cDomain.endsWith(`.${ruleDomain}`))
-  );
+  if (!cDomain) return false;
+  const sources = getRuleSources(rule);
+  const allowSub = rule?.matchSubdomains !== false;
+  return sources.some((src) => {
+    const ruleDomain = normalizeDomain(src.sourceDomain || src.sourceUrl);
+    if (!ruleDomain) return false;
+    return (
+      cDomain === ruleDomain ||
+      ruleDomain.endsWith(`.${cDomain}`) ||
+      (allowSub && cDomain.endsWith(`.${ruleDomain}`))
+    );
+  });
 }
 
 export function generateRuleId() {
@@ -97,18 +206,12 @@ export function generateRuleId() {
 
 export function sanitizeMapping(raw) {
   if (!raw || typeof raw !== 'object') return null;
-  const parsed = parseSourcePattern(raw.sourceUrl || raw.sourceDomain);
-  if (!parsed.sourceDomain) return null;
+  const sources = getRuleSources(raw);
+  if (sources.length === 0) return null;
 
-  const envs = Array.isArray(raw.environments)
-    ? raw.environments
-        .filter((e) => e && (e.id || e.name) && !String(e.name || '').toLowerCase().includes('mock'))
-        .map((e) => ({
-          id: e.id ? Number(e.id) : null,
-          name: String(e.name || '').trim(),
-          baseUrl: String(e.baseUrl || '').trim(),
-        }))
-    : [];
+  const targets = getRuleTargets(raw);
+  const primarySource = sources[0];
+  const primaryTarget = targets[0] || null;
 
   const keys = Array.isArray(raw.cookieKeys)
     ? raw.cookieKeys.map((k) => String(k).trim()).filter(Boolean)
@@ -119,17 +222,20 @@ export function sanitizeMapping(raw) {
 
   return {
     id: String(raw.id || generateRuleId()),
-    name: String(raw.name || parsed.sourceDomain).trim(),
-    sourceUrl: parsed.sourceUrl,
-    sourceDomain: parsed.sourceDomain,
-    pathPrefix: raw.pathPrefix !== undefined ? String(raw.pathPrefix || '').trim() : parsed.pathPrefix,
+    name: String(raw.name || primarySource.sourceDomain).trim(),
+    sources,
+    // Legacy convenience aliases kept in sync for readability/backward compat
+    sourceUrl: primarySource.sourceUrl,
+    sourceDomain: primarySource.sourceDomain,
+    pathPrefix: primarySource.pathPrefix,
     matchSubdomains: raw.matchSubdomains !== false,
-    projectId: raw.projectId ? Number(raw.projectId) : null,
-    projectName: String(raw.projectName || '').trim(),
-    teamId: raw.teamId ? Number(raw.teamId) : null,
-    teamName: String(raw.teamName || '').trim(),
-    environments: envs,
-    variableName: String(raw.variableName || 'Cookie').trim() || 'Cookie',
+    targets,
+    teamId: primaryTarget?.teamId || null,
+    teamName: primaryTarget?.teamName || '',
+    projectId: primaryTarget?.projectId || null,
+    projectName: primaryTarget?.projectName || '',
+    environments: primaryTarget?.environments || [],
+    variableName: primaryTarget?.variableName || String(raw.variableName || 'Cookie').trim() || 'Cookie',
     cookieKeys: keys,
     autoSync: Boolean(raw.autoSync),
     enabled: raw.enabled !== false,
@@ -142,7 +248,6 @@ export async function loadSettings() {
   if (current) {
     return { ...DEFAULT_SETTINGS, ...current };
   }
-  // Migrate token if upgrading from v1 storage
   const legacy = res['apifoxCookieSync.settings'] || {};
   const migrated = {
     ...DEFAULT_SETTINGS,
@@ -170,7 +275,7 @@ export async function loadMappings() {
     await chrome.storage.local.set({ [STORAGE_KEYS.MAPPINGS]: DEFAULT_MAPPINGS });
     return structuredClone(DEFAULT_MAPPINGS);
   }
-  return res[STORAGE_KEYS.MAPPINGS];
+  return res[STORAGE_KEYS.MAPPINGS].map((m) => sanitizeMapping(m)).filter(Boolean);
 }
 
 export async function saveMappings(mappings) {
@@ -181,10 +286,22 @@ export async function saveMappings(mappings) {
 
 export function buildTeamExportPayload(mappings) {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     exportedAt: new Date().toISOString(),
-    note: 'Apifox Cookie Sync 团队共享网址映射配置（不含任何个人 Cookie 或 Token，可安全分享给团队成员导入）',
-    mappings: mappings.map((m) => sanitizeMapping(m)).filter(Boolean),
+    note: 'Apifox Cookie Sync 共享网址映射配置（支持多对多，不含任何个人 Cookie 或 Token）',
+    mappings: mappings
+      .map((m) => sanitizeMapping(m))
+      .filter(Boolean)
+      .map((m) => ({
+        id: m.id,
+        name: m.name,
+        sources: m.sources,
+        matchSubdomains: m.matchSubdomains,
+        targets: m.targets,
+        cookieKeys: m.cookieKeys,
+        autoSync: m.autoSync,
+        enabled: m.enabled,
+      })),
   };
 }
 

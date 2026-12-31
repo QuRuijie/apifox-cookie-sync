@@ -1,6 +1,9 @@
 import {
   buildTeamExportPayload,
+  findMatchingSourceForUrl,
   generateRuleId,
+  getRuleSources,
+  getRuleTargets,
   loadMappings,
   loadSettings,
   loadSyncLogs,
@@ -23,6 +26,9 @@ const state = {
   teamsCache: [],
   projectsCache: [],
   environmentsByProject: {},
+  // Editor working state (many-to-many)
+  editingSources: [],
+  editingTargets: [],
   selectedTeamId: null,
   selectedProjectId: null,
   selectedEnvIds: new Set(),
@@ -101,12 +107,16 @@ function renderConnectionStatus() {
   }
 }
 
-function createRuleCardElement(rule, { isMatched = false, showManageBtns = false, hideProjectInRoute = false } = {}) {
+function createRuleCardElement(rule, { isMatched = false, showManageBtns = false, hideSingleProjectHeader = false } = {}) {
   const status = state.syncStatus[rule.id];
+  const sources = getRuleSources(rule);
+  const targets = getRuleTargets(rule);
+  const hitSource = isMatched && state.currentUrl ? findMatchingSourceForUrl(state.currentUrl, rule) : null;
 
   const card = document.createElement('div');
   card.className = `rule-card${isMatched ? ' matched' : ''}${rule.enabled ? '' : ' disabled'}`;
 
+  // Header row
   const top = document.createElement('div');
   top.className = 'rule-top';
 
@@ -115,8 +125,16 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
 
   const nameEl = document.createElement('span');
   nameEl.className = 'rule-name';
-  nameEl.textContent = rule.name || compactUrl(rule.sourceUrl || rule.sourceDomain);
+  nameEl.textContent = rule.name || compactUrl(sources[0]?.sourceUrl);
   titleRow.appendChild(nameEl);
+
+  if (sources.length > 1 || targets.length > 1) {
+    const nmTag = document.createElement('span');
+    nmTag.className = 'tag-nm';
+    const totalEnvs = targets.reduce((acc, t) => acc + t.environments.length, 0);
+    nmTag.textContent = `${sources.length} 站 → ${totalEnvs} 环境`;
+    titleRow.appendChild(nmTag);
+  }
 
   if (rule.autoSync) {
     const autoTag = document.createElement('span');
@@ -146,42 +164,78 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   }
   card.appendChild(top);
 
-  const route = document.createElement('div');
-  route.className = 'rule-route';
-  const urlChip = document.createElement('span');
-  urlChip.className = 'code-chip';
-  urlChip.textContent = compactUrl(rule.sourceUrl || rule.sourceDomain);
-  route.appendChild(urlChip);
-
-  if (!hideProjectInRoute) {
-    const arrowTxt = document.createElement('span');
-    arrowTxt.textContent = '→';
-    const targetSpan = document.createElement('span');
-    targetSpan.className = 'route-target';
-    const projLabel = rule.projectName || (rule.projectId ? `#${rule.projectId}` : '未绑定项目');
-    targetSpan.textContent = rule.teamName ? `${rule.teamName} / ${projLabel}` : projLabel;
-    route.append(arrowTxt, targetSpan);
+  // Source URLs chips
+  const sourcesRow = document.createElement('div');
+  sourcesRow.className = 'rule-sources';
+  for (const src of sources) {
+    const chip = document.createElement('span');
+    const isHit =
+      hitSource &&
+      hitSource.sourceDomain === src.sourceDomain &&
+      (hitSource.pathPrefix || '') === (src.pathPrefix || '');
+    chip.className = `code-chip${isHit ? ' active-hit' : ''}`;
+    chip.textContent = compactUrl(src.sourceUrl || src.sourceDomain);
+    sourcesRow.appendChild(chip);
   }
+  card.appendChild(sourcesRow);
 
-  const varChip = document.createElement('span');
-  varChip.className = 'code-chip';
-  varChip.textContent = `{{${rule.variableName || 'Cookie'}}}`;
-  route.appendChild(varChip);
-  card.appendChild(route);
+  // Targets (1 or many projects, each with environments & variable name)
+  if (targets.length > 0) {
+    const targetsWrap = document.createElement('div');
+    targetsWrap.className = 'rule-targets';
 
-  if (Array.isArray(rule.environments) && rule.environments.length > 0) {
-    const chips = document.createElement('div');
-    chips.className = 'env-chips';
-    for (const env of rule.environments) {
-      const chip = document.createElement('span');
-      chip.className = 'env-chip';
-      chip.textContent = env.name || `#${env.id}`;
-      if (env.baseUrl) chip.title = env.baseUrl;
-      chips.appendChild(chip);
+    for (const target of targets) {
+      const showHeader = !(hideSingleProjectHeader && targets.length === 1);
+      if (showHeader) {
+        const row = document.createElement('div');
+        row.className = 'rule-target-row';
+
+        const head = document.createElement('div');
+        head.className = 'rule-target-head';
+        const projName = document.createElement('span');
+        projName.className = 'rule-target-name';
+        const pLabel = target.projectName || `项目 #${target.projectId}`;
+        projName.textContent = target.teamName ? `${target.teamName} / ${pLabel}` : pLabel;
+
+        const varChip = document.createElement('span');
+        varChip.className = 'code-chip';
+        varChip.textContent = `{{${target.variableName || 'Cookie'}}}`;
+        head.append(projName, varChip);
+        row.appendChild(head);
+
+        const chips = document.createElement('div');
+        chips.className = 'env-chips';
+        for (const env of target.environments) {
+          const chip = document.createElement('span');
+          chip.className = 'env-chip';
+          chip.textContent = env.name || `#${env.id}`;
+          if (env.baseUrl) chip.title = env.baseUrl;
+          chips.appendChild(chip);
+        }
+        row.appendChild(chips);
+        targetsWrap.appendChild(row);
+      } else {
+        // Compact view when already inside single-project group header
+        const chips = document.createElement('div');
+        chips.className = 'env-chips';
+        for (const env of target.environments) {
+          const chip = document.createElement('span');
+          chip.className = 'env-chip';
+          chip.textContent = env.name || `#${env.id}`;
+          if (env.baseUrl) chip.title = env.baseUrl;
+          chips.appendChild(chip);
+        }
+        const varChip = document.createElement('span');
+        varChip.className = 'code-chip';
+        varChip.textContent = `{{${target.variableName || 'Cookie'}}}`;
+        chips.appendChild(varChip);
+        targetsWrap.appendChild(chips);
+      }
     }
-    card.appendChild(chips);
+    card.appendChild(targetsWrap);
   }
 
+  // Footer row
   const footer = document.createElement('div');
   footer.className = 'rule-footer';
 
@@ -202,7 +256,11 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
     btnSync.disabled = true;
     btnSync.textContent = '同步中';
     try {
-      const res = await sendBgMessage({ type: 'SYNC_RULE', ruleId: rule.id });
+      const res = await sendBgMessage({
+        type: 'SYNC_RULE',
+        ruleId: rule.id,
+        preferredUrl: isMatched ? state.currentUrl : '',
+      });
       state.syncStatus = await loadSyncStatus();
       renderAllLists();
       showToast(res.ok ? `【${rule.name}】${res.message}` : res.message, res.ok ? 'ok' : 'err');
@@ -221,9 +279,7 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   btnEdit.type = 'button';
   btnEdit.className = 'btn btn-xs btn-outline';
   btnEdit.textContent = '编辑';
-  btnEdit.addEventListener('click', () => {
-    openRuleEditor(rule);
-  });
+  btnEdit.addEventListener('click', () => openRuleEditor(rule));
   btns.appendChild(btnEdit);
 
   if (showManageBtns) {
@@ -272,9 +328,7 @@ function renderCurrentPageTab() {
       cta.type = 'button';
       cta.className = 'btn btn-sm btn-primary';
       cta.textContent = '+ 为当前页创建映射';
-      cta.addEventListener('click', () => {
-        openRuleEditor(null, new URL(state.currentUrl).origin);
-      });
+      cta.addEventListener('click', () => openRuleEditor(null, new URL(state.currentUrl).origin));
       empty.appendChild(cta);
     }
     container.appendChild(empty);
@@ -300,18 +354,32 @@ function renderGroupedMappingsTab() {
     return;
   }
 
-  // Naturally group mappings by Team / Project (no artificial grouping tags needed)
+  // Group single-project rules by Team / Project; multi-project rules under "跨项目共用"
   const groups = new Map();
   for (const rule of state.mappings) {
-    const key = rule.projectId ? `p:${rule.projectId}` : `u:${rule.projectName || '未分组'}`;
+    const targets = getRuleTargets(rule);
+    let key;
+    let teamName = '';
+    let projectName = '未绑定项目';
+    let isCrossProject = false;
+
+    if (targets.length > 1) {
+      key = '__cross_project__';
+      projectName = '跨项目共用';
+      isCrossProject = true;
+    } else if (targets.length === 1) {
+      const t = targets[0];
+      key = `p:${t.projectId}`;
+      teamName = t.teamName || '';
+      projectName = t.projectName || `项目 #${t.projectId}`;
+    } else {
+      key = '__unbound__';
+    }
+
     if (!groups.has(key)) {
-      groups.set(key, {
-        teamName: rule.teamName || '',
-        projectName: rule.projectName || (rule.projectId ? `项目 #${rule.projectId}` : '未绑定项目'),
-        rules: [],
-      });
-    } else if (!groups.get(key).teamName && rule.teamName) {
-      groups.get(key).teamName = rule.teamName;
+      groups.set(key, { teamName, projectName, isCrossProject, rules: [] });
+    } else if (!groups.get(key).teamName && teamName) {
+      groups.get(key).teamName = teamName;
     }
     groups.get(key).rules.push(rule);
   }
@@ -346,7 +414,10 @@ function renderGroupedMappingsTab() {
     list.className = 'rule-list';
     for (const rule of group.rules) {
       list.appendChild(
-        createRuleCardElement(rule, { showManageBtns: true, hideProjectInRoute: true })
+        createRuleCardElement(rule, {
+          showManageBtns: true,
+          hideSingleProjectHeader: !group.isCrossProject,
+        })
       );
     }
     section.appendChild(list);
@@ -381,7 +452,206 @@ async function renderLogs() {
   }
 }
 
-/* ==================== 3-Step Editor ==================== */
+/* ==================== Many-to-Many Editor ==================== */
+
+function addSourceToEditor(rawText, { silentDuplicate = false } = {}) {
+  const parsed = parseSourcePattern(rawText);
+  if (!parsed.sourceDomain) return false;
+  const exists = state.editingSources.some(
+    (s) => s.sourceDomain === parsed.sourceDomain && (s.pathPrefix || '') === (parsed.pathPrefix || '')
+  );
+  if (exists) {
+    if (!silentDuplicate) showToast('该网址已在来源列表中', 'info');
+    return false;
+  }
+  state.editingSources.push(parsed);
+  renderSourceChips();
+  return true;
+}
+
+function renderSourceChips() {
+  const container = $('sourceChipList');
+  container.innerHTML = '';
+  for (let i = 0; i < state.editingSources.length; i += 1) {
+    const src = state.editingSources[i];
+    const chip = document.createElement('span');
+    chip.className = 'source-chip';
+
+    const txt = document.createElement('span');
+    txt.className = 'source-chip-text';
+    txt.textContent = compactUrl(src.sourceUrl || src.sourceDomain);
+    txt.title = src.sourceUrl || src.sourceDomain;
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'source-chip-del';
+    del.textContent = '×';
+    del.title = '移除';
+    del.addEventListener('click', () => {
+      state.editingSources.splice(i, 1);
+      renderSourceChips();
+    });
+
+    chip.append(txt, del);
+    container.appendChild(chip);
+  }
+}
+
+function renderBoundTargets() {
+  const card = $('boundTargetsCard');
+  const list = $('boundTargetsList');
+  const count = $('boundTargetsCount');
+  list.innerHTML = '';
+
+  if (state.editingTargets.length === 0) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  card.classList.remove('hidden');
+  const totalEnvs = state.editingTargets.reduce((acc, t) => acc + t.environments.length, 0);
+  count.textContent = `${state.editingTargets.length} 个项目 · ${totalEnvs} 个环境`;
+
+  for (let i = 0; i < state.editingTargets.length; i += 1) {
+    const target = state.editingTargets[i];
+    const item = document.createElement('div');
+    item.className = 'bound-target-item';
+
+    const top = document.createElement('div');
+    top.className = 'bound-target-top';
+
+    const title = document.createElement('div');
+    title.className = 'bound-target-title';
+    const pLabel = target.projectName || `项目 #${target.projectId}`;
+    title.textContent = `${target.teamName ? `${target.teamName} / ` : ''}${pLabel} · {{${target.variableName || 'Cookie'}}}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'bound-target-actions';
+
+    const btnEditT = document.createElement('button');
+    btnEditT.type = 'button';
+    btnEditT.className = 'text-btn';
+    btnEditT.textContent = '编辑';
+    btnEditT.addEventListener('click', async () => {
+      await loadTargetIntoSelector(target);
+    });
+
+    const btnDelT = document.createElement('button');
+    btnDelT.type = 'button';
+    btnDelT.className = 'text-btn danger';
+    btnDelT.textContent = '移除';
+    btnDelT.addEventListener('click', () => {
+      state.editingTargets.splice(i, 1);
+      renderBoundTargets();
+      updateCommitTargetButtonLabel();
+    });
+
+    actions.append(btnEditT, btnDelT);
+    top.append(title, actions);
+    item.appendChild(top);
+
+    const chips = document.createElement('div');
+    chips.className = 'env-chips';
+    for (const env of target.environments) {
+      const chip = document.createElement('span');
+      chip.className = 'env-chip';
+      chip.textContent = env.name || `#${env.id}`;
+      chips.appendChild(chip);
+    }
+    item.appendChild(chips);
+    list.appendChild(item);
+  }
+}
+
+function updateCommitTargetButtonLabel() {
+  const btn = $('btnCommitTarget');
+  const exists =
+    state.selectedProjectId &&
+    state.editingTargets.some((t) => Number(t.projectId) === Number(state.selectedProjectId));
+  btn.textContent = exists ? '更新该项目目标' : '+ 加入目标列表';
+}
+
+function buildCurrentSelectorTarget() {
+  if (!state.selectedProjectId || state.selectedEnvIds.size === 0) {
+    return null;
+  }
+  const projectId = Number(state.selectedProjectId);
+  const matchedProj = state.projectsCache.find((p) => Number(p.id) === projectId);
+  const existingTarget = state.editingTargets.find((t) => Number(t.projectId) === projectId);
+  const teamId = state.selectedTeamId || matchedProj?.teamId || existingTarget?.teamId || null;
+  const matchedTeam = state.teamsCache.find((t) => Number(t.id) === Number(teamId));
+
+  const availableEnvs = state.environmentsByProject[projectId] || [];
+  const envLookup = new Map();
+  for (const e of existingTarget?.environments || []) {
+    if (e.id) envLookup.set(Number(e.id), e);
+  }
+  for (const e of availableEnvs) {
+    if (e.id) envLookup.set(Number(e.id), e);
+  }
+
+  const selectedEnvs = [];
+  for (const envId of state.selectedEnvIds) {
+    const found = envLookup.get(Number(envId));
+    if (found) {
+      selectedEnvs.push({ id: Number(found.id), name: found.name, baseUrl: found.baseUrl || '' });
+    }
+  }
+  if (selectedEnvs.length === 0) return null;
+
+  return {
+    teamId: teamId ? Number(teamId) : null,
+    teamName: matchedTeam?.name || existingTarget?.teamName || '',
+    projectId,
+    projectName: matchedProj?.name || existingTarget?.projectName || '',
+    variableName: $('editVariableName').value.trim() || 'Cookie',
+    environments: selectedEnvs,
+  };
+}
+
+function commitSelectorTargetToList({ resetAfter = false } = {}) {
+  const target = buildCurrentSelectorTarget();
+  if (!target) return false;
+  const idx = state.editingTargets.findIndex((t) => Number(t.projectId) === Number(target.projectId));
+  if (idx >= 0) {
+    state.editingTargets[idx] = target;
+  } else {
+    state.editingTargets.push(target);
+  }
+  renderBoundTargets();
+  if (resetAfter) {
+    state.selectedProjectId = null;
+    state.selectedEnvIds.clear();
+    renderProjectTiles();
+    renderEnvTiles([]);
+  }
+  updateCommitTargetButtonLabel();
+  return true;
+}
+
+async function loadTargetIntoSelector(target) {
+  let teamId = target.teamId ? Number(target.teamId) : null;
+  if (!teamId && target.projectId) {
+    const matchedProj = state.projectsCache.find((p) => Number(p.id) === Number(target.projectId));
+    if (matchedProj?.teamId) teamId = Number(matchedProj.teamId);
+  }
+  if (teamId) state.selectedTeamId = teamId;
+  state.selectedProjectId = target.projectId ? Number(target.projectId) : null;
+  state.selectedEnvIds = new Set(
+    (target.environments || []).map((e) => Number(e.id)).filter(Boolean)
+  );
+  $('editVariableName').value = target.variableName || 'Cookie';
+
+  renderTeamPills();
+  renderProjectTiles();
+  updateCommitTargetButtonLabel();
+
+  if (state.selectedProjectId) {
+    await loadEnvironmentsForProject(state.selectedProjectId, target.environments || [], false);
+  } else {
+    renderEnvTiles([]);
+  }
+}
 
 function renderTeamPills() {
   const container = $('teamPillList');
@@ -412,6 +682,7 @@ function renderTeamPills() {
       renderTeamPills();
       renderProjectTiles();
       renderEnvTiles([]);
+      updateCommitTargetButtonLabel();
     });
     container.appendChild(btn);
   }
@@ -445,6 +716,7 @@ function renderProjectTiles() {
 
   for (const proj of filtered) {
     const isSel = Number(state.selectedProjectId) === Number(proj.id);
+    const alreadyBound = state.editingTargets.some((t) => Number(t.projectId) === Number(proj.id));
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `project-tile${isSel ? ' selected' : ''}`;
@@ -452,7 +724,7 @@ function renderProjectTiles() {
 
     const nameSpan = document.createElement('span');
     nameSpan.className = 'project-tile-name';
-    nameSpan.textContent = proj.name;
+    nameSpan.textContent = alreadyBound && !isSel ? `● ${proj.name}` : proj.name;
 
     const chkSpan = document.createElement('span');
     chkSpan.className = 'project-tile-check';
@@ -461,9 +733,18 @@ function renderProjectTiles() {
     btn.append(nameSpan, chkSpan);
     btn.addEventListener('click', async () => {
       state.selectedProjectId = Number(proj.id);
-      state.selectedEnvIds.clear();
+      const existing = state.editingTargets.find((t) => Number(t.projectId) === Number(proj.id));
+      state.selectedEnvIds = new Set(
+        (existing?.environments || []).map((e) => Number(e.id)).filter(Boolean)
+      );
+      if (existing?.variableName) {
+        $('editVariableName').value = existing.variableName;
+      } else {
+        $('editVariableName').value = 'Cookie';
+      }
       renderProjectTiles();
-      await loadEnvironmentsForProject(proj.id, [], true);
+      updateCommitTargetButtonLabel();
+      await loadEnvironmentsForProject(proj.id, existing?.environments || [], !existing);
     });
     container.appendChild(btn);
   }
@@ -582,47 +863,47 @@ async function loadEnvironmentsForProject(projectId, fallbackEnvs = [], autoDete
 async function openRuleEditor(rule = null, prefillUrl = '') {
   $('ruleEditor').classList.remove('hidden');
   const isEdit = Boolean(rule);
-  const parsedPrefill = parseSourcePattern(prefillUrl);
 
   $('editorTitle').textContent = isEdit ? `编辑：${rule.name}` : '新增映射';
   $('editRuleId').value = rule?.id || '';
   $('editRuleName').value = rule?.name || '';
-  $('editSourceUrl').value = rule?.sourceUrl || rule?.sourceDomain || parsedPrefill.sourceUrl || '';
+  $('editSourceInput').value = '';
   $('editMatchSubdomains').checked = rule ? rule.matchSubdomains !== false : true;
   $('editAutoSync').checked = rule ? Boolean(rule.autoSync) : false;
   $('editVariableName').value = rule?.variableName || 'Cookie';
   $('editCookieKeys').value = Array.isArray(rule?.cookieKeys) ? rule.cookieKeys.join(', ') : '';
   $('editProjectFilter').value = '';
 
-  state.selectedTeamId = rule?.teamId ? Number(rule.teamId) : null;
-  state.selectedProjectId = rule?.projectId ? Number(rule.projectId) : null;
-  state.selectedEnvIds = new Set(
-    (rule?.environments || []).map((e) => Number(e.id)).filter(Boolean)
-  );
+  state.editingSources = isEdit ? structuredClone(getRuleSources(rule)) : [];
+  if (!isEdit && prefillUrl) {
+    addSourceToEditor(prefillUrl, { silentDuplicate: true });
+  } else {
+    renderSourceChips();
+  }
+
+  state.editingTargets = isEdit ? structuredClone(getRuleTargets(rule)) : [];
+  renderBoundTargets();
+
+  state.selectedTeamId = null;
+  state.selectedProjectId = null;
+  state.selectedEnvIds = new Set();
 
   if (state.teamsCache.length === 0 && state.settings.apifoxToken) {
     $('teamPillList').innerHTML = '<div class="placeholder-note">正在拉取团队与项目...</div>';
     await loadTeamsAndProjectsCatalog(true);
   }
 
-  if (!state.selectedTeamId && state.selectedProjectId) {
-    const matchedProj = state.projectsCache.find((p) => Number(p.id) === Number(state.selectedProjectId));
-    if (matchedProj?.teamId) {
-      state.selectedTeamId = Number(matchedProj.teamId);
-    }
-  }
-  if (!state.selectedTeamId && state.teamsCache.length > 0) {
-    const first = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
-    state.selectedTeamId = Number(first.id);
-  }
-
-  renderTeamPills();
-  renderProjectTiles();
-
-  if (state.selectedProjectId) {
-    await loadEnvironmentsForProject(state.selectedProjectId, rule?.environments || [], false);
+  if (state.editingTargets.length > 0) {
+    await loadTargetIntoSelector(state.editingTargets[0]);
   } else {
+    if (state.teamsCache.length > 0) {
+      const first = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
+      state.selectedTeamId = Number(first.id);
+    }
+    renderTeamPills();
+    renderProjectTiles();
     renderEnvTiles([]);
+    updateCommitTargetButtonLabel();
   }
 }
 
@@ -631,58 +912,37 @@ function closeRuleEditor() {
 }
 
 async function handleSaveRule() {
+  // Auto-include any pending URL typed into the input box
+  const pendingSource = $('editSourceInput').value.trim();
+  if (pendingSource) {
+    addSourceToEditor(pendingSource, { silentDuplicate: true });
+    $('editSourceInput').value = '';
+  }
+
+  if (state.editingSources.length === 0) {
+    showToast('请至少添加一个来源网址或域名', 'err');
+    return;
+  }
+
+  // Auto-commit current selector selection so single-project users don't need an extra click
+  if (state.selectedProjectId && state.selectedEnvIds.size > 0) {
+    commitSelectorTargetToList({ resetAfter: false });
+  }
+
+  if (state.editingTargets.length === 0) {
+    showToast('请至少选择一个目标项目和环境', 'err');
+    return;
+  }
+
   const existingId = $('editRuleId').value.trim();
-  const parsed = parseSourcePattern($('editSourceUrl').value);
-  if (!parsed.sourceDomain) {
-    showToast('请填写网页网址或域名', 'err');
-    return;
-  }
-
   const existingRule = state.mappings.find((m) => m.id === existingId);
-  const projectId = state.selectedProjectId || existingRule?.projectId || null;
-  if (!projectId) {
-    showToast('请先选择团队和目标项目', 'err');
-    return;
-  }
-
-  const matchedProj = state.projectsCache.find((p) => Number(p.id) === Number(projectId));
-  const teamId = state.selectedTeamId || matchedProj?.teamId || existingRule?.teamId || null;
-  const matchedTeam = state.teamsCache.find((t) => Number(t.id) === Number(teamId));
-
-  const availableEnvs = state.environmentsByProject[projectId] || [];
-  const envLookup = new Map();
-  for (const e of existingRule?.environments || []) {
-    if (e.id) envLookup.set(Number(e.id), e);
-  }
-  for (const e of availableEnvs) {
-    if (e.id) envLookup.set(Number(e.id), e);
-  }
-
-  const selectedEnvs = [];
-  for (const envId of state.selectedEnvIds) {
-    const found = envLookup.get(Number(envId));
-    if (found) {
-      selectedEnvs.push({ id: Number(found.id), name: found.name, baseUrl: found.baseUrl || '' });
-    }
-  }
-  if (selectedEnvs.length === 0) {
-    showToast('请至少选择一个目标环境', 'err');
-    return;
-  }
 
   const newRule = {
     id: existingId || generateRuleId(),
-    name: $('editRuleName').value.trim() || parsed.sourceDomain,
-    sourceUrl: parsed.sourceUrl,
-    sourceDomain: parsed.sourceDomain,
-    pathPrefix: parsed.pathPrefix,
+    name: $('editRuleName').value.trim() || state.editingSources[0].sourceDomain,
+    sources: structuredClone(state.editingSources),
     matchSubdomains: $('editMatchSubdomains').checked,
-    teamId,
-    teamName: matchedTeam?.name || existingRule?.teamName || '',
-    projectId: Number(projectId),
-    projectName: matchedProj?.name || existingRule?.projectName || '',
-    environments: selectedEnvs,
-    variableName: $('editVariableName').value.trim() || 'Cookie',
+    targets: structuredClone(state.editingTargets),
     cookieKeys: $('editCookieKeys').value,
     autoSync: $('editAutoSync').checked,
     enabled: existingRule ? existingRule.enabled !== false : true,
@@ -707,6 +967,44 @@ async function refreshConnection() {
   }
   renderConnectionStatus();
   return state.connStatus;
+}
+
+async function backfillMissingTeamInfo() {
+  if (!state.settings.apifoxToken) return;
+  const needBackfill = state.mappings.some((m) =>
+    getRuleTargets(m).some((t) => t.projectId && !t.teamName)
+  );
+  if (!needBackfill) return;
+
+  if (state.teamsCache.length === 0 || state.projectsCache.length === 0) {
+    await loadTeamsAndProjectsCatalog(true);
+  }
+  if (state.projectsCache.length === 0) return;
+
+  const teamById = new Map(state.teamsCache.map((t) => [Number(t.id), t.name]));
+  const projById = new Map(state.projectsCache.map((p) => [Number(p.id), p]));
+
+  let changed = false;
+  const next = state.mappings.map((rule) => {
+    const targets = getRuleTargets(rule);
+    let ruleChanged = false;
+    const nextTargets = targets.map((t) => {
+      if (!t.projectId || t.teamName) return t;
+      const proj = projById.get(Number(t.projectId));
+      if (!proj?.teamId) return t;
+      const teamName = teamById.get(Number(proj.teamId)) || '';
+      if (!teamName) return t;
+      ruleChanged = true;
+      changed = true;
+      return { ...t, teamId: Number(proj.teamId), teamName };
+    });
+    return ruleChanged ? { ...rule, targets: nextTargets } : rule;
+  });
+
+  if (changed) {
+    state.mappings = await saveMappings(next);
+    renderAllLists();
+  }
 }
 
 async function detectCurrentTab() {
@@ -773,7 +1071,11 @@ function bindEvents() {
     let failCount = 0;
     for (const rule of matched) {
       try {
-        const res = await sendBgMessage({ type: 'SYNC_RULE', ruleId: rule.id });
+        const res = await sendBgMessage({
+          type: 'SYNC_RULE',
+          ruleId: rule.id,
+          preferredUrl: state.currentUrl,
+        });
         if (res.ok) okCount += 1;
         else failCount += 1;
       } catch {
@@ -791,7 +1093,7 @@ function bindEvents() {
     btn.disabled = true;
     btn.textContent = '同步中';
     try {
-      const results = await sendBgMessage({ type: 'SYNC_ALL' });
+      const results = await sendBgMessage({ type: 'SYNC_ALL', preferredUrl: state.currentUrl });
       state.syncStatus = await loadSyncStatus();
       renderAllLists();
       const okCount = results.filter((r) => r.ok).length;
@@ -816,12 +1118,42 @@ function bindEvents() {
   $('btnCancelEdit').addEventListener('click', closeRuleEditor);
   $('btnSaveRule').addEventListener('click', handleSaveRule);
 
-  $('btnUseCurrentUrl').addEventListener('click', () => {
+  // Multi-source URL events
+  $('btnAddSource').addEventListener('click', () => {
+    const val = $('editSourceInput').value.trim();
+    if (!val) return;
+    if (addSourceToEditor(val)) {
+      $('editSourceInput').value = '';
+    }
+  });
+
+  $('editSourceInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const val = $('editSourceInput').value.trim();
+      if (val && addSourceToEditor(val)) {
+        $('editSourceInput').value = '';
+      }
+    }
+  });
+
+  $('btnAddCurrentSource').addEventListener('click', () => {
     if (!state.currentUrl) {
       showToast('当前标签页不是网页', 'err');
       return;
     }
-    $('editSourceUrl').value = new URL(state.currentUrl).origin;
+    addSourceToEditor(new URL(state.currentUrl).origin);
+  });
+
+  // Multi-target commit button
+  $('btnCommitTarget').addEventListener('click', () => {
+    if (!state.selectedProjectId || state.selectedEnvIds.size === 0) {
+      showToast('请先选择项目并至少勾选一个环境', 'err');
+      return;
+    }
+    if (commitSelectorTargetToList({ resetAfter: true })) {
+      showToast('已加入目标列表，可继续添加其他项目或点保存', 'ok');
+    }
   });
 
   $('btnRefreshCatalog').addEventListener('click', async () => {
@@ -906,6 +1238,7 @@ function bindEvents() {
         state.teamsCache = [];
         state.projectsCache = [];
         showToast(`连接成功，可用 ${conn.projectCount} 个项目`, 'ok');
+        await backfillMissingTeamInfo();
       } else {
         showToast(`连接失败：${conn.error || '请检查令牌'}`, 'err');
       }
@@ -927,36 +1260,6 @@ function bindEvents() {
   });
 
   $('btnRefreshLogs').addEventListener('click', renderLogs);
-}
-
-async function backfillMissingTeamInfo() {
-  if (!state.settings.apifoxToken) return;
-  const needBackfill = state.mappings.some((m) => m.projectId && !m.teamName);
-  if (!needBackfill) return;
-
-  if (state.teamsCache.length === 0 || state.projectsCache.length === 0) {
-    await loadTeamsAndProjectsCatalog(true);
-  }
-  if (state.projectsCache.length === 0) return;
-
-  const teamById = new Map(state.teamsCache.map((t) => [Number(t.id), t.name]));
-  const projById = new Map(state.projectsCache.map((p) => [Number(p.id), p]));
-
-  let changed = false;
-  const next = state.mappings.map((rule) => {
-    if (!rule.projectId || rule.teamName) return rule;
-    const proj = projById.get(Number(rule.projectId));
-    if (!proj?.teamId) return rule;
-    const teamName = teamById.get(Number(proj.teamId)) || '';
-    if (!teamName) return rule;
-    changed = true;
-    return { ...rule, teamId: Number(proj.teamId), teamName };
-  });
-
-  if (changed) {
-    state.mappings = await saveMappings(next);
-    renderAllLists();
-  }
 }
 
 async function init() {

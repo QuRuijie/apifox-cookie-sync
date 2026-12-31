@@ -2,6 +2,9 @@ import {
   STORAGE_KEYS,
   appendSyncLog,
   cookieDomainMatchesRule,
+  findMatchingSourceForUrl,
+  getRuleSources,
+  getRuleTargets,
   loadMappings,
   loadSettings,
   normalizeDomain,
@@ -35,13 +38,13 @@ chrome.runtime.onInstalled.addListener(async () => {
   await loadMappings();
 });
 
-async function collectCookiesForRule(rule) {
-  const domain = normalizeDomain(rule.sourceDomain || rule.sourceUrl);
+async function collectCookiesForSource(source, cookieKeys = []) {
+  const domain = normalizeDomain(source?.sourceDomain || source?.sourceUrl);
   if (!domain) {
-    return { cookieHeader: '', count: 0, keys: [] };
+    return { cookieHeader: '', count: 0, keys: [], sourceDomain: '' };
   }
 
-  const pathPrefix = rule.pathPrefix ? `${rule.pathPrefix.replace(/\/+$/, '')}/` : '';
+  const pathPrefix = source?.pathPrefix ? `${source.pathPrefix.replace(/\/+$/, '')}/` : '';
   const queryPromises = [
     chrome.cookies.getAll({ url: `https://${domain}/` }),
     chrome.cookies.getAll({ url: `https://${domain}/api/` }),
@@ -56,7 +59,6 @@ async function collectCookiesForRule(rule) {
   const results = await Promise.all(queryPromises);
   const allCookies = results.flat().filter((c) => c && c.name);
 
-  // Less-specific (shorter domain / shorter path) first so exact host & deeper path win.
   allCookies.sort((a, b) => {
     const da = normalizeDomain(a.domain).length;
     const db = normalizeDomain(b.domain).length;
@@ -70,8 +72,8 @@ async function collectCookiesForRule(rule) {
   }
 
   const allowKeys =
-    Array.isArray(rule.cookieKeys) && rule.cookieKeys.length > 0
-      ? new Set(rule.cookieKeys.map((k) => k.trim()).filter(Boolean))
+    Array.isArray(cookieKeys) && cookieKeys.length > 0
+      ? new Set(cookieKeys.map((k) => k.trim()).filter(Boolean))
       : null;
 
   const pairs = [];
@@ -86,13 +88,75 @@ async function collectCookiesForRule(rule) {
     cookieHeader: pairs.join('; '),
     count: pairs.length,
     keys,
+    sourceDomain: domain,
   };
+}
+
+/**
+ * Collect cookies for a multi-source rule.
+ * Priority:
+ * 1) Preferred URL / domain (e.g., the active tab the user is clicking Sync on, or the domain whose cookie just changed).
+ * 2) Otherwise, pick the configured source with the richest non-empty cookie set.
+ */
+async function collectCookiesForRule(rule, { preferredUrl = '', preferredDomain = '' } = {}) {
+  const sources = getRuleSources(rule);
+  if (sources.length === 0) {
+    return { cookieHeader: '', count: 0, keys: [], sourceDomain: '' };
+  }
+
+  const orderedSources = [];
+  const added = new Set();
+  const pushUnique = (src) => {
+    if (!src) return;
+    const key = `${src.sourceDomain}${src.pathPrefix || ''}`;
+    if (added.has(key)) return;
+    added.add(key);
+    orderedSources.push(src);
+  };
+
+  if (preferredUrl) {
+    const matched = findMatchingSourceForUrl(preferredUrl, rule);
+    if (matched) pushUnique(matched);
+  }
+  if (preferredDomain) {
+    const normPref = normalizeDomain(preferredDomain);
+    const matched = sources.find(
+      (s) =>
+        s.sourceDomain === normPref ||
+        s.sourceDomain.endsWith(`.${normPref}`) ||
+        normPref.endsWith(`.${s.sourceDomain}`)
+    );
+    if (matched) pushUnique(matched);
+  }
+  for (const src of sources) {
+    pushUnique(src);
+  }
+
+  // If a preferred source was matched and has cookies, use it directly.
+  if ((preferredUrl || preferredDomain) && orderedSources.length > 0) {
+    const firstRes = await collectCookiesForSource(orderedSources[0], rule.cookieKeys);
+    if (firstRes.cookieHeader) {
+      return firstRes;
+    }
+  }
+
+  // Otherwise check all sources and pick the one with the most cookies.
+  const allResults = await Promise.all(
+    orderedSources.map((src) => collectCookiesForSource(src, rule.cookieKeys))
+  );
+  let best = { cookieHeader: '', count: 0, keys: [], sourceDomain: orderedSources[0].sourceDomain };
+  for (const res of allResults) {
+    if (res.count > best.count) {
+      best = res;
+    }
+  }
+  return best;
 }
 
 async function callApifoxApi(settings, path, { method = 'GET', projectId = null, payload = null } = {}) {
   const token = (settings.apifoxToken || '').trim();
   if (!token) {
-    throw new Error('请先在「设置」中填写 Apifox Access Token（APS-...）');
+    throw new Error('请先在「设置」中填写 Apifox 访问令牌（APS-...）');
   }
 
   const baseUrl = (settings.apifoxApiBaseUrl || 'https://api.apifox.com').replace(/\/+$/, '');
@@ -241,11 +305,6 @@ async function listTeamsAndProjects() {
   return { teams, projects };
 }
 
-async function listProjects() {
-  const { projects } = await listTeamsAndProjects();
-  return projects;
-}
-
 async function listEnvironments(projectId) {
   const settings = await loadSettings();
   const raw = await callApifoxApi(settings, `/projects/${projectId}/environments`, { projectId });
@@ -273,19 +332,26 @@ async function listEnvironments(projectId) {
     .filter((env) => !env.isMock);
 }
 
-async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
+async function syncRuleToApifox(
+  rule,
+  { trigger = 'manual', preferredUrl = '', preferredDomain = '' } = {}
+) {
   const settings = await loadSettings();
-  if (!rule.projectId || !Array.isArray(rule.environments) || rule.environments.length === 0) {
-    throw new Error('请先为该映射绑定 Apifox 项目与至少一个目标环境');
+  const targets = getRuleTargets(rule);
+  if (targets.length === 0) {
+    throw new Error('请先为该映射添加至少一个目标项目与环境');
   }
 
-  const { cookieHeader, count } = await collectCookiesForRule(rule);
+  const { cookieHeader, count, sourceDomain } = await collectCookiesForRule(rule, {
+    preferredUrl,
+    preferredDomain,
+  });
   if (!cookieHeader) {
     const status = {
       ok: false,
       trigger,
       cookieCount: 0,
-      message: `${rule.sourceDomain} 当前无 Cookie，请先在 Chrome 登录该网站`,
+      message: `${sourceDomain || rule.name} 当前无 Cookie，请先在 Chrome 登录`,
       updatedAt: new Date().toISOString(),
     };
     await updateSyncStatus(rule.id, status);
@@ -294,27 +360,42 @@ async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
 
   const updated = [];
   const errors = [];
-  for (const env of rule.environments) {
-    if (!env.id) continue;
-    try {
-      const current = await callApifoxApi(
-        settings,
-        `/projects/${rule.projectId}/environments/${env.id}`,
-        { projectId: rule.projectId }
-      );
-      const { payload, actualName } = buildEnvUpdatePayload(
-        current,
-        rule.variableName || 'Cookie',
-        cookieHeader
-      );
-      await callApifoxApi(settings, `/projects/${rule.projectId}/environments/${env.id}`, {
-        method: 'PUT',
-        projectId: rule.projectId,
-        payload,
-      });
-      updated.push({ environmentId: env.id, environmentName: env.name, variableName: actualName });
-    } catch (err) {
-      errors.push({ environmentId: env.id, environmentName: env.name, error: err.message });
+
+  for (const target of targets) {
+    for (const env of target.environments) {
+      if (!env.id) continue;
+      try {
+        const current = await callApifoxApi(
+          settings,
+          `/projects/${target.projectId}/environments/${env.id}`,
+          { projectId: target.projectId }
+        );
+        const { payload, actualName } = buildEnvUpdatePayload(
+          current,
+          target.variableName || 'Cookie',
+          cookieHeader
+        );
+        await callApifoxApi(settings, `/projects/${target.projectId}/environments/${env.id}`, {
+          method: 'PUT',
+          projectId: target.projectId,
+          payload,
+        });
+        updated.push({
+          projectId: target.projectId,
+          projectName: target.projectName,
+          environmentId: env.id,
+          environmentName: env.name,
+          variableName: actualName,
+        });
+      } catch (err) {
+        errors.push({
+          projectId: target.projectId,
+          projectName: target.projectName,
+          environmentId: env.id,
+          environmentName: env.name,
+          error: err.message,
+        });
+      }
     }
   }
 
@@ -330,16 +411,19 @@ async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
     await appendSyncLog({
       ok: false,
       ruleName: rule.name,
-      sourceDomain: rule.sourceDomain,
+      sourceDomain,
       trigger,
       message: errors[0].error,
     });
     throw new Error(errors[0].error);
   }
 
-  const varNames = [...new Set(updated.map((u) => u.variableName).filter(Boolean))];
-  const varLabel = varNames.length ? ` [${varNames.join('/')}]` : '';
-  const message = `已同步 ${updated.length} 个环境${varLabel}（${count} 项 Cookie）${
+  const projectCount = new Set(updated.map((u) => u.projectId)).size;
+  const scopeText =
+    projectCount > 1
+      ? `${projectCount} 个项目 / ${updated.length} 个环境`
+      : `${updated.length} 个环境`;
+  const message = `已同步 ${scopeText}（${count} 项 Cookie）${
     errors.length ? `，失败 ${errors.length} 个` : ''
   }`;
 
@@ -347,6 +431,7 @@ async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
     ok: true,
     trigger,
     cookieCount: count,
+    sourceDomain,
     message,
     updated,
     errors,
@@ -356,7 +441,7 @@ async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
   await appendSyncLog({
     ok: true,
     ruleName: rule.name,
-    sourceDomain: rule.sourceDomain,
+    sourceDomain,
     trigger,
     message,
   });
@@ -367,44 +452,58 @@ async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
   return status;
 }
 
-// Auto-sync listener (MV3 safe: state stored in chrome.storage.local + chrome.alarms)
+// Auto-sync listener (MV3 safe: persisted in chrome.storage.local + chrome.alarms)
 chrome.cookies.onChanged.addListener(async (changeInfo) => {
   if (changeInfo.removed) return;
   const settings = await loadSettings();
   if (!settings.autoSyncEnabled || !settings.apifoxToken) return;
 
-  const mappings = await loadMappings();
-  const matchedIds = mappings
-    .filter((rule) => rule.enabled && rule.autoSync && cookieDomainMatchesRule(changeInfo.cookie?.domain, rule))
-    .map((rule) => rule.id);
+  const changedDomain = normalizeDomain(changeInfo.cookie?.domain);
+  if (!changedDomain) return;
 
-  if (matchedIds.length === 0) return;
+  const mappings = await loadMappings();
+  const matchedRules = mappings.filter(
+    (rule) => rule.enabled && rule.autoSync && cookieDomainMatchesRule(changedDomain, rule)
+  );
+  if (matchedRules.length === 0) return;
 
   const stored = await chrome.storage.local.get(STORAGE_KEYS.PENDING_AUTO);
-  const nextSet = new Set(Array.isArray(stored[STORAGE_KEYS.PENDING_AUTO]) ? stored[STORAGE_KEYS.PENDING_AUTO] : []);
-  for (const id of matchedIds) nextSet.add(id);
+  const pendingMap =
+    stored[STORAGE_KEYS.PENDING_AUTO] && typeof stored[STORAGE_KEYS.PENDING_AUTO] === 'object' && !Array.isArray(stored[STORAGE_KEYS.PENDING_AUTO])
+      ? stored[STORAGE_KEYS.PENDING_AUTO]
+      : {};
 
-  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: Array.from(nextSet) });
+  for (const rule of matchedRules) {
+    pendingMap[rule.id] = changedDomain;
+  }
+
+  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: pendingMap });
   await chrome.alarms.create(AUTO_SYNC_ALARM, { when: Date.now() + 3000 });
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== AUTO_SYNC_ALARM) return;
   const stored = await chrome.storage.local.get([STORAGE_KEYS.PENDING_AUTO, STORAGE_KEYS.LAST_AUTO_AT]);
-  const ruleIds = Array.isArray(stored[STORAGE_KEYS.PENDING_AUTO]) ? stored[STORAGE_KEYS.PENDING_AUTO] : [];
+  const pendingRaw = stored[STORAGE_KEYS.PENDING_AUTO];
+  const pendingEntries =
+    pendingRaw && typeof pendingRaw === 'object' && !Array.isArray(pendingRaw)
+      ? Object.entries(pendingRaw)
+      : Array.isArray(pendingRaw)
+        ? pendingRaw.map((id) => [id, ''])
+        : [];
   const lastAt = stored[STORAGE_KEYS.LAST_AUTO_AT] || {};
-  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: [] });
-  if (ruleIds.length === 0) return;
+  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: {} });
+  if (pendingEntries.length === 0) return;
 
   const mappings = await loadMappings();
   const now = Date.now();
-  for (const id of ruleIds) {
+  for (const [id, changedDomain] of pendingEntries) {
     const rule = mappings.find((r) => r.id === id && r.enabled && r.autoSync);
     if (!rule) continue;
     if (now - (lastAt[id] || 0) < AUTO_SYNC_COOLDOWN_MS) continue;
     lastAt[id] = now;
     try {
-      await syncRuleToApifox(rule, { trigger: 'auto' });
+      await syncRuleToApifox(rule, { trigger: 'auto', preferredDomain: changedDomain });
     } catch {
       // Failure persisted in syncStatus & syncLogs
     }
@@ -422,13 +521,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return;
         }
         case 'GET_COOKIE_FOR_URL': {
-          const ruleLike = {
-            sourceUrl: message.url || '',
-            sourceDomain: normalizeDomain(message.url || message.domain || ''),
-            pathPrefix: message.pathPrefix || '',
-            cookieKeys: message.cookieKeys || [],
-          };
-          const data = await collectCookiesForRule(ruleLike);
+          const data = await collectCookiesForSource(
+            {
+              sourceUrl: message.url || '',
+              sourceDomain: normalizeDomain(message.url || message.domain || ''),
+              pathPrefix: message.pathPrefix || '',
+            },
+            message.cookieKeys || []
+          );
           sendResponse({ ok: true, data });
           return;
         }
@@ -436,7 +536,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const mappings = await loadMappings();
           const rule = mappings.find((m) => m.id === message.ruleId);
           if (!rule) throw new Error('未找到对应的映射规则');
-          const data = await collectCookiesForRule(rule);
+          const data = await collectCookiesForRule(rule, {
+            preferredUrl: message.preferredUrl || '',
+          });
           sendResponse({ ok: true, data });
           return;
         }
@@ -444,7 +546,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const mappings = await loadMappings();
           const rule = mappings.find((m) => m.id === message.ruleId);
           if (!rule) throw new Error('未找到对应的映射规则');
-          const data = await syncRuleToApifox(rule, { trigger: 'manual' });
+          const data = await syncRuleToApifox(rule, {
+            trigger: 'manual',
+            preferredUrl: message.preferredUrl || '',
+          });
           sendResponse({ ok: true, data });
           return;
         }
@@ -454,7 +559,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           for (const rule of mappings) {
             if (!rule.enabled) continue;
             try {
-              const status = await syncRuleToApifox(rule, { trigger: 'manual' });
+              const status = await syncRuleToApifox(rule, {
+                trigger: 'manual',
+                preferredUrl: message.preferredUrl || '',
+              });
               results.push({ ruleId: rule.id, ruleName: rule.name, ...status });
             } catch (err) {
               results.push({ ruleId: rule.id, ruleName: rule.name, ok: false, message: err.message });
@@ -469,7 +577,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           return;
         }
         case 'LIST_PROJECTS': {
-          const projects = await listProjects();
+          const { projects } = await listTeamsAndProjects();
           sendResponse({ ok: true, data: { projects } });
           return;
         }
