@@ -365,11 +365,14 @@ function renderProjectOptions(selectedProjectId = null, filterKeyword = '') {
 function renderEnvironmentCheckboxes(envs) {
   const container = $('envCheckboxList');
   container.innerHTML = '';
-  if (!Array.isArray(envs) || envs.length === 0) {
+  const filtered = Array.isArray(envs)
+    ? envs.filter((env) => !env.isMock && !String(env.name || '').toLowerCase().includes('mock'))
+    : [];
+  if (filtered.length === 0) {
     container.innerHTML = '<div class="empty-inline">请先选择 Apifox 项目以加载环境列表</div>';
     return;
   }
-  for (const env of envs) {
+  for (const env of filtered) {
     const label = document.createElement('label');
     label.className = 'env-item';
     const chk = document.createElement('input');
@@ -387,7 +390,7 @@ function renderEnvironmentCheckboxes(envs) {
     const textWrap = document.createElement('div');
     textWrap.style.minWidth = '0';
     const title = document.createElement('div');
-    title.textContent = `${env.name}${env.isMock ? ' [Mock]' : ''}`;
+    title.textContent = env.name;
     const meta = document.createElement('div');
     meta.className = 'env-item-meta';
     meta.textContent = env.baseUrl || `ID: ${env.id}`;

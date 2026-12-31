@@ -102,7 +102,7 @@ export function sanitizeMapping(raw) {
 
   const envs = Array.isArray(raw.environments)
     ? raw.environments
-        .filter((e) => e && (e.id || e.name))
+        .filter((e) => e && (e.id || e.name) && !String(e.name || '').toLowerCase().includes('mock'))
         .map((e) => ({
           id: e.id ? Number(e.id) : null,
           name: String(e.name || '').trim(),

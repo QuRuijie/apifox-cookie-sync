@@ -205,23 +205,27 @@ async function listEnvironments(projectId) {
   const settings = await loadSettings();
   const raw = await callApifoxApi(settings, `/projects/${projectId}/environments`, { projectId });
   if (!Array.isArray(raw)) return [];
-  return raw.map((item) => {
-    const baseUrls = item.baseUrls || {};
-    const envType = String(item.type || 'normal');
-    const variables = Array.isArray(item.variables) ? item.variables : [];
-    const variableNames = variables
-      .filter((v) => v && typeof v === 'object' && v.name)
-      .map((v) => String(v.name));
-    return {
-      id: item.id,
-      name: item.name || '',
-      type: envType,
-      isMock: envType !== 'normal' || String(item.name || '').toLowerCase().includes('mock'),
-      baseUrl: item.baseUrl || baseUrls.default || '',
-      baseUrls,
-      variableNames,
-    };
-  });
+  return raw
+    .map((item) => {
+      const baseUrls = item.baseUrls || {};
+      const envType = String(item.type || 'normal');
+      const name = String(item.name || '');
+      const isMock = envType !== 'normal' || name.toLowerCase().includes('mock');
+      const variables = Array.isArray(item.variables) ? item.variables : [];
+      const variableNames = variables
+        .filter((v) => v && typeof v === 'object' && v.name)
+        .map((v) => String(v.name));
+      return {
+        id: item.id,
+        name,
+        type: envType,
+        isMock,
+        baseUrl: item.baseUrl || baseUrls.default || '',
+        baseUrls,
+        variableNames,
+      };
+    })
+    .filter((env) => !env.isMock);
 }
 
 async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
