@@ -11,6 +11,7 @@ export const STORAGE_KEYS = {
   SYNC_LOGS: 'apifoxCookieSync.v2.syncLogs',
   PENDING_AUTO: 'apifoxCookieSync.v2.pendingAutoRules',
   LAST_AUTO_AT: 'apifoxCookieSync.v2.lastAutoSyncAt',
+  LAST_COOKIE_HASH: 'apifoxCookieSync.v2.lastCookieHash',
 };
 
 export const DEFAULT_SETTINGS = {

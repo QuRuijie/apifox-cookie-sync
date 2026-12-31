@@ -26,12 +26,13 @@ const state = {
   teamsCache: [],
   projectsCache: [],
   environmentsByProject: {},
-  // Editor working state (many-to-many)
+  // Editor state: multi-source + multi-project dropdown + per-project env map
   editingSources: [],
-  editingTargets: [],
   selectedTeamId: null,
-  selectedProjectId: null,
-  selectedEnvIds: new Set(),
+  projectMenuOpen: false,
+  selectedProjectsOrder: [], // [projectId, ...]
+  // Map<projectId, { teamId, teamName, projectId, projectName, variableName, envIds: Set<number>, fallbackEnvs: [] }>
+  projectDrafts: new Map(),
 };
 
 function $(id) {
@@ -116,7 +117,6 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   const card = document.createElement('div');
   card.className = `rule-card${isMatched ? ' matched' : ''}${rule.enabled ? '' : ' disabled'}`;
 
-  // Header row
   const top = document.createElement('div');
   top.className = 'rule-top';
 
@@ -164,7 +164,6 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   }
   card.appendChild(top);
 
-  // Source URLs chips
   const sourcesRow = document.createElement('div');
   sourcesRow.className = 'rule-sources';
   for (const src of sources) {
@@ -179,7 +178,6 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   }
   card.appendChild(sourcesRow);
 
-  // Targets (1 or many projects, each with environments & variable name)
   if (targets.length > 0) {
     const targetsWrap = document.createElement('div');
     targetsWrap.className = 'rule-targets';
@@ -215,7 +213,6 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
         row.appendChild(chips);
         targetsWrap.appendChild(row);
       } else {
-        // Compact view when already inside single-project group header
         const chips = document.createElement('div');
         chips.className = 'env-chips';
         for (const env of target.environments) {
@@ -235,7 +232,6 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
     card.appendChild(targetsWrap);
   }
 
-  // Footer row
   const footer = document.createElement('div');
   footer.className = 'rule-footer';
 
@@ -354,7 +350,6 @@ function renderGroupedMappingsTab() {
     return;
   }
 
-  // Group single-project rules by Team / Project; multi-project rules under "跨项目共用"
   const groups = new Map();
   for (const rule of state.mappings) {
     const targets = getRuleTargets(rule);
@@ -452,7 +447,7 @@ async function renderLogs() {
   }
 }
 
-/* ==================== Many-to-Many Editor ==================== */
+/* ==================== Editor: Sources + Team + Multi-Select Project Dropdown + Flat Envs ==================== */
 
 function addSourceToEditor(rawText, { silentDuplicate = false } = {}) {
   const parsed = parseSourcePattern(rawText);
@@ -497,159 +492,14 @@ function renderSourceChips() {
   }
 }
 
-function renderBoundTargets() {
-  const card = $('boundTargetsCard');
-  const list = $('boundTargetsList');
-  const count = $('boundTargetsCount');
-  list.innerHTML = '';
-
-  if (state.editingTargets.length === 0) {
-    card.classList.add('hidden');
-    return;
-  }
-
-  card.classList.remove('hidden');
-  const totalEnvs = state.editingTargets.reduce((acc, t) => acc + t.environments.length, 0);
-  count.textContent = `${state.editingTargets.length} 个项目 · ${totalEnvs} 个环境`;
-
-  for (let i = 0; i < state.editingTargets.length; i += 1) {
-    const target = state.editingTargets[i];
-    const item = document.createElement('div');
-    item.className = 'bound-target-item';
-
-    const top = document.createElement('div');
-    top.className = 'bound-target-top';
-
-    const title = document.createElement('div');
-    title.className = 'bound-target-title';
-    const pLabel = target.projectName || `项目 #${target.projectId}`;
-    title.textContent = `${target.teamName ? `${target.teamName} / ` : ''}${pLabel} · {{${target.variableName || 'Cookie'}}}`;
-
-    const actions = document.createElement('div');
-    actions.className = 'bound-target-actions';
-
-    const btnEditT = document.createElement('button');
-    btnEditT.type = 'button';
-    btnEditT.className = 'text-btn';
-    btnEditT.textContent = '编辑';
-    btnEditT.addEventListener('click', async () => {
-      await loadTargetIntoSelector(target);
-    });
-
-    const btnDelT = document.createElement('button');
-    btnDelT.type = 'button';
-    btnDelT.className = 'text-btn danger';
-    btnDelT.textContent = '移除';
-    btnDelT.addEventListener('click', () => {
-      state.editingTargets.splice(i, 1);
-      renderBoundTargets();
-      updateCommitTargetButtonLabel();
-    });
-
-    actions.append(btnEditT, btnDelT);
-    top.append(title, actions);
-    item.appendChild(top);
-
-    const chips = document.createElement('div');
-    chips.className = 'env-chips';
-    for (const env of target.environments) {
-      const chip = document.createElement('span');
-      chip.className = 'env-chip';
-      chip.textContent = env.name || `#${env.id}`;
-      chips.appendChild(chip);
-    }
-    item.appendChild(chips);
-    list.appendChild(item);
-  }
-}
-
-function updateCommitTargetButtonLabel() {
-  const btn = $('btnCommitTarget');
-  const exists =
-    state.selectedProjectId &&
-    state.editingTargets.some((t) => Number(t.projectId) === Number(state.selectedProjectId));
-  btn.textContent = exists ? '更新该项目目标' : '+ 加入目标列表';
-}
-
-function buildCurrentSelectorTarget() {
-  if (!state.selectedProjectId || state.selectedEnvIds.size === 0) {
-    return null;
-  }
-  const projectId = Number(state.selectedProjectId);
-  const matchedProj = state.projectsCache.find((p) => Number(p.id) === projectId);
-  const existingTarget = state.editingTargets.find((t) => Number(t.projectId) === projectId);
-  const teamId = state.selectedTeamId || matchedProj?.teamId || existingTarget?.teamId || null;
-  const matchedTeam = state.teamsCache.find((t) => Number(t.id) === Number(teamId));
-
-  const availableEnvs = state.environmentsByProject[projectId] || [];
-  const envLookup = new Map();
-  for (const e of existingTarget?.environments || []) {
-    if (e.id) envLookup.set(Number(e.id), e);
-  }
-  for (const e of availableEnvs) {
-    if (e.id) envLookup.set(Number(e.id), e);
-  }
-
-  const selectedEnvs = [];
-  for (const envId of state.selectedEnvIds) {
-    const found = envLookup.get(Number(envId));
-    if (found) {
-      selectedEnvs.push({ id: Number(found.id), name: found.name, baseUrl: found.baseUrl || '' });
-    }
-  }
-  if (selectedEnvs.length === 0) return null;
-
-  return {
-    teamId: teamId ? Number(teamId) : null,
-    teamName: matchedTeam?.name || existingTarget?.teamName || '',
-    projectId,
-    projectName: matchedProj?.name || existingTarget?.projectName || '',
-    variableName: $('editVariableName').value.trim() || 'Cookie',
-    environments: selectedEnvs,
-  };
-}
-
-function commitSelectorTargetToList({ resetAfter = false } = {}) {
-  const target = buildCurrentSelectorTarget();
-  if (!target) return false;
-  const idx = state.editingTargets.findIndex((t) => Number(t.projectId) === Number(target.projectId));
-  if (idx >= 0) {
-    state.editingTargets[idx] = target;
-  } else {
-    state.editingTargets.push(target);
-  }
-  renderBoundTargets();
-  if (resetAfter) {
-    state.selectedProjectId = null;
-    state.selectedEnvIds.clear();
-    renderProjectTiles();
-    renderEnvTiles([]);
-  }
-  updateCommitTargetButtonLabel();
-  return true;
-}
-
-async function loadTargetIntoSelector(target) {
-  let teamId = target.teamId ? Number(target.teamId) : null;
-  if (!teamId && target.projectId) {
-    const matchedProj = state.projectsCache.find((p) => Number(p.id) === Number(target.projectId));
-    if (matchedProj?.teamId) teamId = Number(matchedProj.teamId);
-  }
-  if (teamId) state.selectedTeamId = teamId;
-  state.selectedProjectId = target.projectId ? Number(target.projectId) : null;
-  state.selectedEnvIds = new Set(
-    (target.environments || []).map((e) => Number(e.id)).filter(Boolean)
-  );
-  $('editVariableName').value = target.variableName || 'Cookie';
-
-  renderTeamPills();
-  renderProjectTiles();
-  updateCommitTargetButtonLabel();
-
-  if (state.selectedProjectId) {
-    await loadEnvironmentsForProject(state.selectedProjectId, target.environments || [], false);
-  } else {
-    renderEnvTiles([]);
+function setProjectMenuOpen(isOpen) {
+  state.projectMenuOpen = Boolean(isOpen);
+  $('projectMultiSelect').classList.toggle('open', state.projectMenuOpen);
+  $('projectDropdownTrigger').setAttribute('aria-expanded', String(state.projectMenuOpen));
+  $('projectDropdownMenu').classList.toggle('hidden', !state.projectMenuOpen);
+  if (state.projectMenuOpen) {
+    renderProjectDropdownOptions();
+    $('editProjectFilter').focus();
   }
 }
 
@@ -674,28 +524,63 @@ function renderTeamPills() {
 
     btn.append(nameSpan, countSpan);
     btn.addEventListener('click', () => {
-      if (Number(state.selectedTeamId) === Number(team.id)) return;
       state.selectedTeamId = Number(team.id);
-      state.selectedProjectId = null;
-      state.selectedEnvIds.clear();
       $('editProjectFilter').value = '';
       renderTeamPills();
-      renderProjectTiles();
-      renderEnvTiles([]);
-      updateCommitTargetButtonLabel();
+      if (state.projectMenuOpen) {
+        renderProjectDropdownOptions();
+      }
     });
     container.appendChild(btn);
   }
 }
 
-function renderProjectTiles() {
-  const container = $('projectTileList');
-  const countLabel = $('projectCountLabel');
+function renderSelectedProjectChips() {
+  const wrap = $('selectedProjectChips');
+  const counter = $('selectedProjectCounter');
+  wrap.innerHTML = '';
+
+  const count = state.selectedProjectsOrder.length;
+  counter.textContent = `已选 ${count} 个`;
+
+  if (count === 0) {
+    const ph = document.createElement('span');
+    ph.className = 'ms-placeholder';
+    ph.textContent = '点击展开选择目标项目（可多选）';
+    wrap.appendChild(ph);
+    return;
+  }
+
+  for (const projectId of state.selectedProjectsOrder) {
+    const draft = state.projectDrafts.get(projectId);
+    if (!draft) continue;
+
+    const chip = document.createElement('span');
+    chip.className = 'ms-chip';
+
+    const label = document.createElement('span');
+    label.textContent = draft.projectName || `项目 #${projectId}`;
+
+    const rm = document.createElement('span');
+    rm.className = 'ms-chip-remove';
+    rm.textContent = '×';
+    rm.title = '取消选择该项目';
+    rm.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleProjectSelection(projectId);
+    });
+
+    chip.append(label, rm);
+    wrap.appendChild(chip);
+  }
+}
+
+function renderProjectDropdownOptions() {
+  const container = $('projectOptionList');
   container.innerHTML = '';
 
   if (!state.selectedTeamId) {
-    countLabel.textContent = '';
-    container.innerHTML = '<div class="placeholder-note">请先选择团队</div>';
+    container.innerHTML = '<div class="placeholder-note">请先在 Step 1 选择团队</div>';
     return;
   }
 
@@ -708,104 +593,285 @@ function renderProjectTiles() {
     return p.name.toLowerCase().includes(kw) || String(p.id).includes(kw);
   });
 
-  countLabel.textContent = `${filtered.length} 个`;
   if (filtered.length === 0) {
-    container.innerHTML = '<div class="placeholder-note">无匹配项目</div>';
+    container.innerHTML = '<div class="placeholder-note">当前团队下无匹配项目</div>';
     return;
   }
 
   for (const proj of filtered) {
-    const isSel = Number(state.selectedProjectId) === Number(proj.id);
-    const alreadyBound = state.editingTargets.some((t) => Number(t.projectId) === Number(proj.id));
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `project-tile${isSel ? ' selected' : ''}`;
-    btn.title = `${proj.name} (#${proj.id})`;
+    const pid = Number(proj.id);
+    const isSel = state.projectDrafts.has(pid);
 
-    const nameSpan = document.createElement('span');
-    nameSpan.className = 'project-tile-name';
-    nameSpan.textContent = alreadyBound && !isSel ? `● ${proj.name}` : proj.name;
-
-    const chkSpan = document.createElement('span');
-    chkSpan.className = 'project-tile-check';
-    chkSpan.textContent = '✓';
-
-    btn.append(nameSpan, chkSpan);
-    btn.addEventListener('click', async () => {
-      state.selectedProjectId = Number(proj.id);
-      const existing = state.editingTargets.find((t) => Number(t.projectId) === Number(proj.id));
-      state.selectedEnvIds = new Set(
-        (existing?.environments || []).map((e) => Number(e.id)).filter(Boolean)
-      );
-      if (existing?.variableName) {
-        $('editVariableName').value = existing.variableName;
-      } else {
-        $('editVariableName').value = 'Cookie';
-      }
-      renderProjectTiles();
-      updateCommitTargetButtonLabel();
-      await loadEnvironmentsForProject(proj.id, existing?.environments || [], !existing);
-    });
-    container.appendChild(btn);
-  }
-}
-
-function updateEnvCounter(total) {
-  const selCount = state.selectedEnvIds.size;
-  $('envSelectedCounter').textContent = total > 0 ? `已选 ${selCount} / ${total}` : `已选 ${selCount}`;
-}
-
-function renderEnvTiles(envs) {
-  const container = $('envTileList');
-  container.innerHTML = '';
-  const filtered = Array.isArray(envs)
-    ? envs.filter((env) => !env.isMock && !String(env.name || '').toLowerCase().includes('mock'))
-    : [];
-
-  updateEnvCounter(filtered.length);
-  if (filtered.length === 0) {
-    container.innerHTML = '<div class="placeholder-note">选择项目后自动加载环境</div>';
-    return;
-  }
-
-  for (const env of filtered) {
-    const envId = Number(env.id);
-    const isSel = state.selectedEnvIds.has(envId);
-
-    const tile = document.createElement('button');
-    tile.type = 'button';
-    tile.className = `env-tile${isSel ? ' selected' : ''}`;
-    tile.title = env.baseUrl ? `${env.name}\n${env.baseUrl}` : env.name;
+    const opt = document.createElement('button');
+    opt.type = 'button';
+    opt.className = `ms-option${isSel ? ' selected' : ''}`;
 
     const box = document.createElement('span');
     box.className = 'env-check-box';
     box.textContent = '✓';
 
-    const info = document.createElement('div');
-    info.className = 'env-tile-info';
+    const name = document.createElement('span');
+    name.className = 'ms-option-name';
+    name.textContent = proj.name;
+    name.title = proj.name;
 
-    const nameDiv = document.createElement('div');
-    nameDiv.className = 'env-tile-name';
-    nameDiv.textContent = env.name;
+    const idSpan = document.createElement('span');
+    idSpan.className = 'ms-option-id';
+    idSpan.textContent = `#${pid}`;
 
-    const urlDiv = document.createElement('div');
-    urlDiv.className = 'env-tile-url';
-    urlDiv.textContent = compactUrl(env.baseUrl) || `ID: ${envId}`;
+    opt.append(box, name, idSpan);
+    opt.addEventListener('click', () => {
+      toggleProjectSelection(pid);
+    });
+    container.appendChild(opt);
+  }
+}
 
-    info.append(nameDiv, urlDiv);
-    tile.append(box, info);
+async function toggleProjectSelection(projectId) {
+  const pid = Number(projectId);
+  if (state.projectDrafts.has(pid)) {
+    state.projectDrafts.delete(pid);
+    state.selectedProjectsOrder = state.selectedProjectsOrder.filter((id) => id !== pid);
+    renderSelectedProjectChips();
+    if (state.projectMenuOpen) renderProjectDropdownOptions();
+    renderAllSelectedProjectEnvs();
+    return;
+  }
 
-    tile.addEventListener('click', () => {
-      if (state.selectedEnvIds.has(envId)) {
-        state.selectedEnvIds.delete(envId);
-      } else {
-        state.selectedEnvIds.add(envId);
-      }
-      tile.classList.toggle('selected', state.selectedEnvIds.has(envId));
-      updateEnvCounter(filtered.length);
+  const proj = state.projectsCache.find((p) => Number(p.id) === pid);
+  const teamId = proj?.teamId || state.selectedTeamId || null;
+  const team = state.teamsCache.find((t) => Number(t.id) === Number(teamId));
+
+  state.projectDrafts.set(pid, {
+    teamId: teamId ? Number(teamId) : null,
+    teamName: team?.name || '',
+    projectId: pid,
+    projectName: proj?.name || `项目 #${pid}`,
+    variableName: 'Cookie',
+    envIds: new Set(),
+    fallbackEnvs: [],
+    loading: !state.environmentsByProject[pid],
+    loadError: '',
+  });
+  state.selectedProjectsOrder.push(pid);
+
+  renderSelectedProjectChips();
+  if (state.projectMenuOpen) renderProjectDropdownOptions();
+  renderAllSelectedProjectEnvs();
+
+  if (!state.environmentsByProject[pid]) {
+    await ensureProjectEnvsLoaded(pid, true);
+  } else {
+    autoDetectProjectVarName(pid);
+    renderAllSelectedProjectEnvs();
+  }
+}
+
+function autoDetectProjectVarName(projectId) {
+  const draft = state.projectDrafts.get(Number(projectId));
+  const envs = state.environmentsByProject[Number(projectId)] || [];
+  if (!draft || envs.length === 0) return;
+  if (!draft.variableName || draft.variableName.toLowerCase() === 'cookie') {
+    const detected = envs
+      .flatMap((e) => e.variableNames || [])
+      .find((name) => String(name).toLowerCase() === 'cookie');
+    if (detected) {
+      draft.variableName = detected;
+    }
+  }
+}
+
+async function ensureProjectEnvsLoaded(projectId, shouldAutoDetectVar = true) {
+  const pid = Number(projectId);
+  const draft = state.projectDrafts.get(pid);
+  if (!draft) return;
+
+  draft.loading = true;
+  draft.loadError = '';
+  renderAllSelectedProjectEnvs();
+
+  try {
+    const data = await sendBgMessage({ type: 'LIST_ENVIRONMENTS', projectId: pid });
+    const envs = (data.environments || []).filter(
+      (e) => !e.isMock && !String(e.name || '').toLowerCase().includes('mock')
+    );
+    state.environmentsByProject[pid] = envs;
+    if (shouldAutoDetectVar) {
+      autoDetectProjectVarName(pid);
+    }
+  } catch (err) {
+    draft.loadError = err.message;
+  } finally {
+    draft.loading = false;
+    renderAllSelectedProjectEnvs();
+  }
+}
+
+function updateTotalEnvCounter() {
+  let totalSelected = 0;
+  for (const pid of state.selectedProjectsOrder) {
+    const draft = state.projectDrafts.get(pid);
+    if (draft) totalSelected += draft.envIds.size;
+  }
+  $('envTotalCounter').textContent = `已选 ${totalSelected}`;
+}
+
+function renderAllSelectedProjectEnvs() {
+  const container = $('projectEnvsContainer');
+  container.innerHTML = '';
+  updateTotalEnvCounter();
+
+  if (state.selectedProjectsOrder.length === 0) {
+    container.innerHTML = '<div class="placeholder-note">在上方选择项目后，此处自动加载对应环境</div>';
+    return;
+  }
+
+  for (const pid of state.selectedProjectsOrder) {
+    const draft = state.projectDrafts.get(pid);
+    if (!draft) continue;
+
+    const envs = state.environmentsByProject[pid] || draft.fallbackEnvs || [];
+
+    const section = document.createElement('div');
+    section.className = 'proj-env-section';
+
+    // Header: project name + selected ratio
+    const head = document.createElement('div');
+    head.className = 'proj-env-head';
+
+    const title = document.createElement('div');
+    title.className = 'proj-env-title';
+    title.textContent = draft.teamName
+      ? `${draft.teamName} / ${draft.projectName}`
+      : draft.projectName;
+
+    const ratio = document.createElement('span');
+    ratio.className = 'step-counter';
+    ratio.textContent = envs.length > 0 ? `已选 ${draft.envIds.size} / ${envs.length}` : `已选 ${draft.envIds.size}`;
+    head.append(title, ratio);
+    section.appendChild(head);
+
+    // Subbar: variable name input + All / Invert / Clear
+    const subbar = document.createElement('div');
+    subbar.className = 'proj-env-subbar';
+
+    const varInline = document.createElement('div');
+    varInline.className = 'var-inline';
+    const varLabel = document.createElement('span');
+    varLabel.className = 'var-label';
+    varLabel.textContent = '变量名';
+    const varInput = document.createElement('input');
+    varInput.type = 'text';
+    varInput.className = 'input var-input';
+    varInput.value = draft.variableName || 'Cookie';
+    varInput.placeholder = 'Cookie';
+    varInput.addEventListener('input', (e) => {
+      draft.variableName = e.target.value.trim() || 'Cookie';
+    });
+    varInline.append(varLabel, varInput);
+
+    const quickBar = document.createElement('div');
+    quickBar.className = 'quick-bar';
+
+    const btnAll = document.createElement('button');
+    btnAll.type = 'button';
+    btnAll.className = 'chip-btn';
+    btnAll.textContent = '全选';
+    btnAll.addEventListener('click', () => {
+      draft.envIds = new Set(envs.map((e) => Number(e.id)));
+      renderAllSelectedProjectEnvs();
     });
 
-    container.appendChild(tile);
+    const btnInv = document.createElement('button');
+    btnInv.type = 'button';
+    btnInv.className = 'chip-btn';
+    btnInv.textContent = '反选';
+    btnInv.addEventListener('click', () => {
+      const next = new Set();
+      for (const e of envs) {
+        const eid = Number(e.id);
+        if (!draft.envIds.has(eid)) next.add(eid);
+      }
+      draft.envIds = next;
+      renderAllSelectedProjectEnvs();
+    });
+
+    const btnClr = document.createElement('button');
+    btnClr.type = 'button';
+    btnClr.className = 'chip-btn';
+    btnClr.textContent = '清空';
+    btnClr.addEventListener('click', () => {
+      draft.envIds.clear();
+      renderAllSelectedProjectEnvs();
+    });
+
+    quickBar.append(btnAll, btnInv, btnClr);
+    subbar.append(varInline, quickBar);
+    section.appendChild(subbar);
+
+    if (draft.loading) {
+      const loadingEl = document.createElement('div');
+      loadingEl.className = 'placeholder-note';
+      loadingEl.textContent = '正在加载环境列表...';
+      section.appendChild(loadingEl);
+    } else if (draft.loadError && envs.length === 0) {
+      const errEl = document.createElement('div');
+      errEl.className = 'placeholder-note';
+      errEl.textContent = `加载失败：${draft.loadError}`;
+      section.appendChild(errEl);
+    } else if (envs.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'placeholder-note';
+      emptyEl.textContent = '该项目暂无可用环境';
+      section.appendChild(emptyEl);
+    } else {
+      const grid = document.createElement('div');
+      grid.className = 'env-grid';
+
+      for (const env of envs) {
+        const eid = Number(env.id);
+        const isSel = draft.envIds.has(eid);
+
+        const tile = document.createElement('button');
+        tile.type = 'button';
+        tile.className = `env-tile${isSel ? ' selected' : ''}`;
+        tile.title = env.baseUrl ? `${env.name}\n${env.baseUrl}` : env.name;
+
+        const box = document.createElement('span');
+        box.className = 'env-check-box';
+        box.textContent = '✓';
+
+        const info = document.createElement('div');
+        info.className = 'env-tile-info';
+
+        const nameDiv = document.createElement('div');
+        nameDiv.className = 'env-tile-name';
+        nameDiv.textContent = env.name;
+
+        const urlDiv = document.createElement('div');
+        urlDiv.className = 'env-tile-url';
+        urlDiv.textContent = compactUrl(env.baseUrl) || `ID: ${eid}`;
+
+        info.append(nameDiv, urlDiv);
+        tile.append(box, info);
+
+        tile.addEventListener('click', () => {
+          if (draft.envIds.has(eid)) {
+            draft.envIds.delete(eid);
+          } else {
+            draft.envIds.add(eid);
+          }
+          tile.classList.toggle('selected', draft.envIds.has(eid));
+          ratio.textContent = `已选 ${draft.envIds.size} / ${envs.length}`;
+          updateTotalEnvCounter();
+        });
+
+        grid.appendChild(tile);
+      }
+      section.appendChild(grid);
+    }
+
+    container.appendChild(section);
   }
 }
 
@@ -828,40 +894,9 @@ async function loadTeamsAndProjectsCatalog(silent = false) {
   }
 }
 
-async function loadEnvironmentsForProject(projectId, fallbackEnvs = [], autoDetectVar = true) {
-  if (!projectId) {
-    renderEnvTiles(fallbackEnvs);
-    return;
-  }
-  $('envTileList').innerHTML = '<div class="placeholder-note">正在加载环境...</div>';
-  try {
-    const data = await sendBgMessage({ type: 'LIST_ENVIRONMENTS', projectId: Number(projectId) });
-    const envs = data.environments || [];
-    state.environmentsByProject[projectId] = envs;
-    renderEnvTiles(envs);
-
-    if (autoDetectVar) {
-      const currentVar = $('editVariableName').value.trim();
-      if (!currentVar || currentVar.toLowerCase() === 'cookie') {
-        const detected = envs
-          .flatMap((e) => e.variableNames || [])
-          .find((name) => String(name).toLowerCase() === 'cookie');
-        if (detected) {
-          $('editVariableName').value = detected;
-        }
-      }
-    }
-  } catch (err) {
-    if (fallbackEnvs.length > 0) {
-      renderEnvTiles(fallbackEnvs);
-    } else {
-      $('envTileList').innerHTML = `<div class="placeholder-note">加载环境失败：${err.message}</div>`;
-    }
-  }
-}
-
 async function openRuleEditor(rule = null, prefillUrl = '') {
   $('ruleEditor').classList.remove('hidden');
+  setProjectMenuOpen(false);
   const isEdit = Boolean(rule);
 
   $('editorTitle').textContent = isEdit ? `编辑：${rule.name}` : '新增映射';
@@ -870,7 +905,6 @@ async function openRuleEditor(rule = null, prefillUrl = '') {
   $('editSourceInput').value = '';
   $('editMatchSubdomains').checked = rule ? rule.matchSubdomains !== false : true;
   $('editAutoSync').checked = rule ? Boolean(rule.autoSync) : false;
-  $('editVariableName').value = rule?.variableName || 'Cookie';
   $('editCookieKeys').value = Array.isArray(rule?.cookieKeys) ? rule.cookieKeys.join(', ') : '';
   $('editProjectFilter').value = '';
 
@@ -881,38 +915,62 @@ async function openRuleEditor(rule = null, prefillUrl = '') {
     renderSourceChips();
   }
 
-  state.editingTargets = isEdit ? structuredClone(getRuleTargets(rule)) : [];
-  renderBoundTargets();
-
+  state.selectedProjectsOrder = [];
+  state.projectDrafts = new Map();
   state.selectedTeamId = null;
-  state.selectedProjectId = null;
-  state.selectedEnvIds = new Set();
 
   if (state.teamsCache.length === 0 && state.settings.apifoxToken) {
     $('teamPillList').innerHTML = '<div class="placeholder-note">正在拉取团队与项目...</div>';
     await loadTeamsAndProjectsCatalog(true);
   }
 
-  if (state.editingTargets.length > 0) {
-    await loadTargetIntoSelector(state.editingTargets[0]);
-  } else {
-    if (state.teamsCache.length > 0) {
-      const first = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
-      state.selectedTeamId = Number(first.id);
+  const existingTargets = isEdit ? getRuleTargets(rule) : [];
+  for (const t of existingTargets) {
+    const pid = Number(t.projectId);
+    const matchedProj = state.projectsCache.find((p) => Number(p.id) === pid);
+    const teamId = t.teamId ? Number(t.teamId) : matchedProj?.teamId ? Number(matchedProj.teamId) : null;
+    const matchedTeam = state.teamsCache.find((tm) => Number(tm.id) === Number(teamId));
+
+    state.selectedProjectsOrder.push(pid);
+    state.projectDrafts.set(pid, {
+      teamId,
+      teamName: t.teamName || matchedTeam?.name || '',
+      projectId: pid,
+      projectName: t.projectName || matchedProj?.name || `项目 #${pid}`,
+      variableName: t.variableName || 'Cookie',
+      envIds: new Set((t.environments || []).map((e) => Number(e.id)).filter(Boolean)),
+      fallbackEnvs: structuredClone(t.environments || []),
+      loading: false,
+      loadError: '',
+    });
+    if (!state.selectedTeamId && teamId) {
+      state.selectedTeamId = teamId;
     }
-    renderTeamPills();
-    renderProjectTiles();
-    renderEnvTiles([]);
-    updateCommitTargetButtonLabel();
+  }
+
+  if (!state.selectedTeamId && state.teamsCache.length > 0) {
+    const first = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
+    state.selectedTeamId = Number(first.id);
+  }
+
+  renderTeamPills();
+  renderSelectedProjectChips();
+  renderAllSelectedProjectEnvs();
+
+  // Load fresh environment lists for all already-selected projects in parallel
+  if (state.selectedProjectsOrder.length > 0 && state.settings.apifoxToken) {
+    await Promise.all(
+      state.selectedProjectsOrder.map((pid) => ensureProjectEnvsLoaded(pid, false))
+    );
   }
 }
 
 function closeRuleEditor() {
+  setProjectMenuOpen(false);
   $('ruleEditor').classList.add('hidden');
 }
 
 async function handleSaveRule() {
-  // Auto-include any pending URL typed into the input box
   const pendingSource = $('editSourceInput').value.trim();
   if (pendingSource) {
     addSourceToEditor(pendingSource, { silentDuplicate: true });
@@ -924,13 +982,40 @@ async function handleSaveRule() {
     return;
   }
 
-  // Auto-commit current selector selection so single-project users don't need an extra click
-  if (state.selectedProjectId && state.selectedEnvIds.size > 0) {
-    commitSelectorTargetToList({ resetAfter: false });
+  const targets = [];
+  for (const pid of state.selectedProjectsOrder) {
+    const draft = state.projectDrafts.get(pid);
+    if (!draft || draft.envIds.size === 0) continue;
+
+    const envLookup = new Map();
+    for (const e of draft.fallbackEnvs || []) {
+      if (e.id) envLookup.set(Number(e.id), e);
+    }
+    for (const e of state.environmentsByProject[pid] || []) {
+      if (e.id) envLookup.set(Number(e.id), e);
+    }
+
+    const environments = [];
+    for (const eid of draft.envIds) {
+      const found = envLookup.get(Number(eid));
+      if (found) {
+        environments.push({ id: Number(found.id), name: found.name, baseUrl: found.baseUrl || '' });
+      }
+    }
+    if (environments.length > 0) {
+      targets.push({
+        teamId: draft.teamId,
+        teamName: draft.teamName,
+        projectId: pid,
+        projectName: draft.projectName,
+        variableName: draft.variableName || 'Cookie',
+        environments,
+      });
+    }
   }
 
-  if (state.editingTargets.length === 0) {
-    showToast('请至少选择一个目标项目和环境', 'err');
+  if (targets.length === 0) {
+    showToast('请至少选择一个目标项目并勾选至少一个环境', 'err');
     return;
   }
 
@@ -942,7 +1027,7 @@ async function handleSaveRule() {
     name: $('editRuleName').value.trim() || state.editingSources[0].sourceDomain,
     sources: structuredClone(state.editingSources),
     matchSubdomains: $('editMatchSubdomains').checked,
-    targets: structuredClone(state.editingTargets),
+    targets,
     cookieKeys: $('editCookieKeys').value,
     autoSync: $('editAutoSync').checked,
     enabled: existingRule ? existingRule.enabled !== false : true,
@@ -1118,11 +1203,10 @@ function bindEvents() {
   $('btnCancelEdit').addEventListener('click', closeRuleEditor);
   $('btnSaveRule').addEventListener('click', handleSaveRule);
 
-  // Multi-source URL events
+  // Source URL input
   $('btnAddSource').addEventListener('click', () => {
     const val = $('editSourceInput').value.trim();
-    if (!val) return;
-    if (addSourceToEditor(val)) {
+    if (val && addSourceToEditor(val)) {
       $('editSourceInput').value = '';
     }
   });
@@ -1145,14 +1229,24 @@ function bindEvents() {
     addSourceToEditor(new URL(state.currentUrl).origin);
   });
 
-  // Multi-target commit button
-  $('btnCommitTarget').addEventListener('click', () => {
-    if (!state.selectedProjectId || state.selectedEnvIds.size === 0) {
-      showToast('请先选择项目并至少勾选一个环境', 'err');
-      return;
-    }
-    if (commitSelectorTargetToList({ resetAfter: true })) {
-      showToast('已加入目标列表，可继续添加其他项目或点保存', 'ok');
+  // Multi-select project dropdown interactions
+  $('projectDropdownTrigger').addEventListener('click', () => {
+    setProjectMenuOpen(!state.projectMenuOpen);
+  });
+
+  $('btnCloseProjectMenu').addEventListener('click', () => {
+    setProjectMenuOpen(false);
+  });
+
+  $('editProjectFilter').addEventListener('input', () => {
+    renderProjectDropdownOptions();
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!state.projectMenuOpen) return;
+    const ms = $('projectMultiSelect');
+    if (ms && !ms.contains(e.target)) {
+      setProjectMenuOpen(false);
     }
   });
 
@@ -1163,32 +1257,7 @@ function bindEvents() {
       state.selectedTeamId = Number(first.id);
     }
     renderTeamPills();
-    renderProjectTiles();
-  });
-
-  $('editProjectFilter').addEventListener('input', () => renderProjectTiles());
-
-  $('btnSelectAllEnvs').addEventListener('click', () => {
-    const envs = state.environmentsByProject[state.selectedProjectId] || [];
-    state.selectedEnvIds = new Set(envs.filter((e) => !e.isMock).map((e) => Number(e.id)));
-    renderEnvTiles(envs);
-  });
-
-  $('btnInvertEnvs').addEventListener('click', () => {
-    const envs = (state.environmentsByProject[state.selectedProjectId] || []).filter((e) => !e.isMock);
-    const next = new Set();
-    for (const env of envs) {
-      const id = Number(env.id);
-      if (!state.selectedEnvIds.has(id)) next.add(id);
-    }
-    state.selectedEnvIds = next;
-    renderEnvTiles(envs);
-  });
-
-  $('btnClearEnvs').addEventListener('click', () => {
-    const envs = state.environmentsByProject[state.selectedProjectId] || [];
-    state.selectedEnvIds.clear();
-    renderEnvTiles(envs);
+    if (state.projectMenuOpen) renderProjectDropdownOptions();
   });
 
   $('btnExportConfig').addEventListener('click', () => {

@@ -12,9 +12,18 @@ import {
 } from '../shared/storage.js';
 
 const AUTO_SYNC_ALARM = 'apifoxCookieSync.v2.autoSyncFlush';
-const AUTO_SYNC_COOLDOWN_MS = 8000;
+const AUTO_SYNC_DEBOUNCE_MS = 5000;
+const AUTO_SYNC_COOLDOWN_MS = 60000;
 const APIFOX_API_VERSION = '2026-05-28';
 const APIFOX_CLI_VERSION = '2.2.7';
+
+async function sha256Hex(text) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
 const ENV_UPDATE_ALLOWED_FIELDS = [
   'name',
@@ -358,6 +367,21 @@ async function syncRuleToApifox(
     return status;
   }
 
+  // Content deduplication for auto-sync: skip network calls when cookie string is unchanged
+  const cookieHash = await sha256Hex(cookieHeader);
+  const hashStore = await chrome.storage.local.get(STORAGE_KEYS.LAST_COOKIE_HASH);
+  const lastHashes = hashStore[STORAGE_KEYS.LAST_COOKIE_HASH] || {};
+  if (trigger === 'auto' && lastHashes[rule.id] === cookieHash) {
+    return {
+      ok: true,
+      skipped: true,
+      trigger,
+      cookieCount: count,
+      message: 'Cookie 内容无变化，已跳过自动同步',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
   const updated = [];
   const errors = [];
 
@@ -438,6 +462,8 @@ async function syncRuleToApifox(
     updatedAt: new Date().toISOString(),
   };
   await updateSyncStatus(rule.id, status);
+  lastHashes[rule.id] = cookieHash;
+  await chrome.storage.local.set({ [STORAGE_KEYS.LAST_COOKIE_HASH]: lastHashes });
   await appendSyncLog({
     ok: true,
     ruleName: rule.name,
@@ -478,7 +504,7 @@ chrome.cookies.onChanged.addListener(async (changeInfo) => {
   }
 
   await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: pendingMap });
-  await chrome.alarms.create(AUTO_SYNC_ALARM, { when: Date.now() + 3000 });
+  await chrome.alarms.create(AUTO_SYNC_ALARM, { when: Date.now() + AUTO_SYNC_DEBOUNCE_MS });
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {

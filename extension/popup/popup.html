@@ -60,7 +60,7 @@
         <div id="matchedRulesList" class="rule-list"></div>
       </main>
 
-      <!-- TAB 2: 映射配置（按团队/项目或跨项目自动分组） -->
+      <!-- TAB 2: 映射配置 -->
       <main class="tab-panel" id="tab-mappings">
         <div class="toolbar">
           <button type="button" class="btn btn-sm btn-primary" id="btnNewRule">+ 新增映射</button>
@@ -87,7 +87,7 @@
           <div class="setting-row">
             <div>
               <div class="setting-row-title">自动同步</div>
-              <div class="setting-row-sub">Cookie 变动时自动同步已开启“自动”的映射</div>
+              <div class="setting-row-sub">仅监听已配置域名 · 5 秒防抖 + 60 秒冷却 + 内容去重</div>
             </div>
             <label class="switch-wrap">
               <input type="checkbox" class="switch-input" id="settingAutoSync">
@@ -120,17 +120,21 @@
       </main>
     </div>
 
-    <!-- 全屏覆盖编辑抽屉（支持多网址 ↔ 多项目多环境） -->
+    <!-- 全屏覆盖编辑抽屉 -->
     <section class="editor-sheet hidden" id="ruleEditor">
       <div class="sheet-header">
-        <button type="button" class="icon-back-btn" id="btnCloseEditor" title="返回">←</button>
-        <div>
+        <button type="button" class="back-btn" id="btnCloseEditor" aria-label="返回" title="返回">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M10 3.25L5.25 8L10 12.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <div class="sheet-title-wrap">
           <h2 class="sheet-title" id="editorTitle">新增映射</h2>
-          <div class="sheet-sub">支持多个来源网址 ↔ 多个项目与环境（多对多）</div>
+          <div class="sheet-sub">多网址 ↔ 多项目与环境（多对多）</div>
         </div>
       </div>
 
-      <div class="sheet-body">
+      <div class="sheet-body" id="editorSheetBody">
         <input type="hidden" id="editRuleId">
 
         <!-- 来源网址（可添加多个） -->
@@ -153,16 +157,7 @@
           </div>
         </div>
 
-        <!-- 已添加的目标项目列表（多目标时展示） -->
-        <div class="step-card hidden" id="boundTargetsCard">
-          <div class="step-head">
-            <span class="step-title">已绑定的同步目标</span>
-            <span class="step-counter push-right" id="boundTargetsCount">0 个项目</span>
-          </div>
-          <div id="boundTargetsList" class="target-list"></div>
-        </div>
-
-        <!-- 三步目标选择器：团队 → 项目 → 环境 -->
+        <!-- Step 1 & 2: 团队 + 下拉多选项目（无嵌套滚动冲突） -->
         <div class="step-card">
           <div class="step-head">
             <span class="step-index">1</span>
@@ -177,36 +172,39 @@
 
           <div class="step-head">
             <span class="step-index">2</span>
-            <span class="step-title">选择项目</span>
-            <span class="step-counter push-right" id="projectCountLabel"></span>
-          </div>
-          <input type="text" class="input search-input" id="editProjectFilter" placeholder="搜索项目...">
-          <div id="projectTileList" class="project-grid">
-            <div class="placeholder-note">请先选择团队</div>
+            <span class="step-title">选择项目（支持多选）</span>
+            <span class="step-counter push-right" id="selectedProjectCounter">已选 0 个</span>
           </div>
 
-          <div class="step-divider"></div>
+          <div class="multi-select" id="projectMultiSelect">
+            <button type="button" class="ms-trigger" id="projectDropdownTrigger" aria-expanded="false">
+              <div class="ms-chips" id="selectedProjectChips">
+                <span class="ms-placeholder">点击展开选择目标项目（可多选）</span>
+              </div>
+              <svg class="ms-chevron" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 6L8 10L12 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
 
+            <div class="ms-menu hidden" id="projectDropdownMenu">
+              <div class="ms-search-row">
+                <input type="text" class="input ms-search-input" id="editProjectFilter" placeholder="搜索当前团队下的项目...">
+                <button type="button" class="text-btn ms-done-btn" id="btnCloseProjectMenu">完成</button>
+              </div>
+              <div class="ms-options" id="projectOptionList"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 3: 按已选项目平铺展示环境（随外层自然滚动，无嵌套滚轮打架） -->
+        <div class="step-card">
           <div class="step-head">
             <span class="step-index">3</span>
             <span class="step-title">选择环境</span>
-            <span class="step-counter push-right" id="envSelectedCounter">已选 0</span>
+            <span class="step-counter push-right" id="envTotalCounter">已选 0</span>
           </div>
-          <div class="quick-bar">
-            <button type="button" class="chip-btn" id="btnSelectAllEnvs">全选</button>
-            <button type="button" class="chip-btn" id="btnInvertEnvs">反选</button>
-            <button type="button" class="chip-btn" id="btnClearEnvs">清空</button>
-          </div>
-          <div id="envTileList" class="env-grid">
-            <div class="placeholder-note">选择项目后自动加载环境</div>
-          </div>
-
-          <div class="target-action-bar">
-            <div class="var-inline">
-              <label class="field-label no-mb" for="editVariableName">变量名</label>
-              <input type="text" class="input var-input" id="editVariableName" value="Cookie" placeholder="Cookie">
-            </div>
-            <button type="button" class="btn btn-sm btn-soft" id="btnCommitTarget">+ 加入目标列表</button>
+          <div id="projectEnvsContainer" class="project-envs-stack">
+            <div class="placeholder-note">在上方选择项目后，此处自动加载对应环境</div>
           </div>
         </div>
 
@@ -215,7 +213,7 @@
           <div class="setting-row compact-row">
             <div>
               <div class="setting-row-title">Cookie 变动时自动同步</div>
-              <div class="setting-row-sub">任一来源网址 Cookie 变化即自动同步到全部目标</div>
+              <div class="setting-row-sub">仅在内容实际变化时触发 · 60 秒冷却保护</div>
             </div>
             <label class="switch-wrap">
               <input type="checkbox" class="switch-input" id="editAutoSync">
