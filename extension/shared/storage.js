@@ -127,6 +127,8 @@ export function sanitizeMapping(raw) {
     matchSubdomains: raw.matchSubdomains !== false,
     projectId: raw.projectId ? Number(raw.projectId) : null,
     projectName: String(raw.projectName || '').trim(),
+    teamId: raw.teamId ? Number(raw.teamId) : null,
+    teamName: String(raw.teamName || '').trim(),
     environments: envs,
     variableName: String(raw.variableName || 'Cookie').trim() || 'Cookie',
     cookieKeys: keys,

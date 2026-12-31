@@ -190,15 +190,60 @@ async function verifyApifoxConnection(overrideToken = null) {
   };
 }
 
-async function listProjects() {
+async function listTeamsAndProjects() {
   const settings = await loadSettings();
-  const raw = await callApifoxApi(settings, '/user-projects');
-  if (!Array.isArray(raw)) return [];
-  return raw.map((p) => ({
-    id: p.id,
-    name: p.name || '',
-    description: p.description || '',
+  const [rawTeams, rawProjects] = await Promise.all([
+    callApifoxApi(settings, '/user-teams').catch(() => []),
+    callApifoxApi(settings, '/user-projects'),
+  ]);
+
+  const projects = Array.isArray(rawProjects)
+    ? rawProjects.map((p) => ({
+        id: Number(p.id),
+        name: String(p.name || ''),
+        teamId: p.teamId ? Number(p.teamId) : 0,
+        description: String(p.description || ''),
+      }))
+    : [];
+
+  const teamMap = new Map();
+  if (Array.isArray(rawTeams)) {
+    for (const t of rawTeams) {
+      if (!t || !t.id) continue;
+      teamMap.set(Number(t.id), {
+        id: Number(t.id),
+        name: String(t.name || `团队 #${t.id}`),
+        description: String(t.description || ''),
+      });
+    }
+  }
+
+  for (const p of projects) {
+    if (p.teamId && !teamMap.has(p.teamId)) {
+      teamMap.set(p.teamId, {
+        id: p.teamId,
+        name: `团队 #${p.teamId}`,
+        description: '',
+      });
+    }
+  }
+
+  const countByTeam = new Map();
+  for (const p of projects) {
+    countByTeam.set(p.teamId, (countByTeam.get(p.teamId) || 0) + 1);
+  }
+
+  const teams = Array.from(teamMap.values()).map((t) => ({
+    ...t,
+    projectCount: countByTeam.get(t.id) || 0,
   }));
+
+  return { teams, projects };
+}
+
+async function listProjects() {
+  const { projects } = await listTeamsAndProjects();
+  return projects;
 }
 
 async function listEnvironments(projectId) {
@@ -416,6 +461,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             }
           }
           sendResponse({ ok: true, data: results });
+          return;
+        }
+        case 'LIST_TEAMS_AND_PROJECTS': {
+          const data = await listTeamsAndProjects();
+          sendResponse({ ok: true, data });
           return;
         }
         case 'LIST_PROJECTS': {

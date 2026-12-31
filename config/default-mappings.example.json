@@ -10,6 +10,8 @@
       "sourceDomain": "app.example.com",
       "pathPrefix": "",
       "matchSubdomains": true,
+      "teamId": 100001,
+      "teamName": "示例团队",
       "projectId": 1000001,
       "projectName": "Example-App",
       "environments": [
@@ -32,6 +34,8 @@
       "sourceDomain": "dev.example.com",
       "pathPrefix": "",
       "matchSubdomains": true,
+      "teamId": 100001,
+      "teamName": "示例团队",
       "projectId": 1000001,
       "projectName": "Example-App",
       "environments": [
