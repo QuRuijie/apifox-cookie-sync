@@ -1,11 +1,10 @@
 {
   "schemaVersion": 2,
-  "note": "Apifox Cookie Sync 团队共享网址映射模板（不含任何个人 Cookie 或 Token，可在插件「网址映射 → 导入配置」中一键导入）",
+  "note": "Apifox Cookie Sync 团队共享网址映射模板（不含任何个人 Cookie 或 Token，可在插件「映射配置 → 导入」中一键导入）",
   "mappings": [
     {
       "id": "example-app-prod",
       "name": "示例系统 线上",
-      "envGroup": "prod",
       "sourceUrl": "https://app.example.com",
       "sourceDomain": "app.example.com",
       "pathPrefix": "",
@@ -28,8 +27,7 @@
     },
     {
       "id": "example-app-nonprod",
-      "name": "示例系统 线下（Dev/QA 共用）",
-      "envGroup": "nonprod",
+      "name": "示例系统 测试环境共用",
       "sourceUrl": "https://dev.example.com",
       "sourceDomain": "dev.example.com",
       "pathPrefix": "",

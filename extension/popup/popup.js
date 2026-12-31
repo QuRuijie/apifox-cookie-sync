@@ -23,17 +23,9 @@ const state = {
   teamsCache: [],
   projectsCache: [],
   environmentsByProject: {},
-  // Editor working selections
-  editEnvGroup: 'nonprod',
   selectedTeamId: null,
   selectedProjectId: null,
   selectedEnvIds: new Set(),
-};
-
-const GROUP_LABELS = {
-  prod: '线上',
-  nonprod: '线下共用',
-  custom: '自定义',
 };
 
 function $(id) {
@@ -90,8 +82,8 @@ function renderConnectionStatus() {
 
   if (!state.settings.apifoxToken) {
     badge.className = 'status-pill offline';
-    badge.textContent = '未配令牌';
-    sub.textContent = '纯插件直连 Apifox，填写令牌后即用';
+    badge.textContent = '未配置';
+    sub.textContent = '填写 Apifox 令牌后即用';
     banner.classList.remove('hidden');
     return;
   }
@@ -101,7 +93,7 @@ function renderConnectionStatus() {
     badge.className = 'status-pill online';
     badge.textContent = '已连接';
     const userPart = c.user ? `${c.user} · ` : '';
-    sub.textContent = `${userPart}${c.projectCount || 0} 个可用项目`;
+    sub.textContent = `${userPart}${c.projectCount || 0} 个项目`;
   } else {
     badge.className = 'status-pill offline';
     badge.textContent = '连接异常';
@@ -109,7 +101,7 @@ function renderConnectionStatus() {
   }
 }
 
-function createRuleCardElement(rule, { isMatched = false, showManageBtns = false } = {}) {
+function createRuleCardElement(rule, { isMatched = false, showManageBtns = false, hideProjectInRoute = false } = {}) {
   const status = state.syncStatus[rule.id];
 
   const card = document.createElement('div');
@@ -123,17 +115,12 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
 
   const nameEl = document.createElement('span');
   nameEl.className = 'rule-name';
-  nameEl.textContent = rule.name;
+  nameEl.textContent = rule.name || compactUrl(rule.sourceUrl || rule.sourceDomain);
   titleRow.appendChild(nameEl);
-
-  const groupTag = document.createElement('span');
-  groupTag.className = `tag tag-${rule.envGroup || 'custom'}`;
-  groupTag.textContent = GROUP_LABELS[rule.envGroup] || '自定义';
-  titleRow.appendChild(groupTag);
 
   if (rule.autoSync) {
     const autoTag = document.createElement('span');
-    autoTag.className = 'tag tag-auto';
+    autoTag.className = 'tag-auto';
     autoTag.textContent = '自动';
     titleRow.appendChild(autoTag);
   }
@@ -164,20 +151,22 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   const urlChip = document.createElement('span');
   urlChip.className = 'code-chip';
   urlChip.textContent = compactUrl(rule.sourceUrl || rule.sourceDomain);
+  route.appendChild(urlChip);
 
-  const arrowTxt = document.createElement('span');
-  arrowTxt.textContent = '→';
-
-  const targetSpan = document.createElement('span');
-  targetSpan.className = 'route-target';
-  const projLabel = rule.projectName || (rule.projectId ? `#${rule.projectId}` : '未绑定项目');
-  targetSpan.textContent = rule.teamName ? `${rule.teamName} / ${projLabel}` : projLabel;
+  if (!hideProjectInRoute) {
+    const arrowTxt = document.createElement('span');
+    arrowTxt.textContent = '→';
+    const targetSpan = document.createElement('span');
+    targetSpan.className = 'route-target';
+    const projLabel = rule.projectName || (rule.projectId ? `#${rule.projectId}` : '未绑定项目');
+    targetSpan.textContent = rule.teamName ? `${rule.teamName} / ${projLabel}` : projLabel;
+    route.append(arrowTxt, targetSpan);
+  }
 
   const varChip = document.createElement('span');
   varChip.className = 'code-chip';
   varChip.textContent = `{{${rule.variableName || 'Cookie'}}}`;
-
-  route.append(urlChip, arrowTxt, targetSpan, varChip);
+  route.appendChild(varChip);
   card.appendChild(route);
 
   if (Array.isArray(rule.environments) && rule.environments.length > 0) {
@@ -228,32 +217,11 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   });
   btns.appendChild(btnSync);
 
-  const btnCopy = document.createElement('button');
-  btnCopy.type = 'button';
-  btnCopy.className = 'btn btn-xs btn-outline';
-  btnCopy.textContent = '复制';
-  btnCopy.title = '复制该网址最新 Cookie 到剪贴板';
-  btnCopy.addEventListener('click', async () => {
-    try {
-      const data = await sendBgMessage({ type: 'GET_RULE_COOKIE', ruleId: rule.id });
-      if (!data.cookieHeader) {
-        showToast(`${rule.sourceDomain} 下当前无 Cookie`, 'err');
-        return;
-      }
-      await navigator.clipboard.writeText(data.cookieHeader);
-      showToast(`已复制【${rule.name}】Cookie（${data.count} 项）`, 'ok');
-    } catch (err) {
-      showToast(`复制失败：${err.message}`, 'err');
-    }
-  });
-  btns.appendChild(btnCopy);
-
   const btnEdit = document.createElement('button');
   btnEdit.type = 'button';
   btnEdit.className = 'btn btn-xs btn-outline';
   btnEdit.textContent = '编辑';
   btnEdit.addEventListener('click', () => {
-    switchTab('mappings');
     openRuleEditor(rule);
   });
   btns.appendChild(btnEdit);
@@ -277,60 +245,117 @@ function createRuleCardElement(rule, { isMatched = false, showManageBtns = false
   return card;
 }
 
-function renderAllLists() {
-  $('mappingCount').textContent = String(state.mappings.length);
+function getMatchedRules() {
+  if (!state.currentUrl) return [];
+  return state.mappings.filter((rule) => rule.enabled && urlMatchesRule(state.currentUrl, rule));
+}
 
-  const matchedContainer = $('matchedRulesList');
-  const otherContainer = $('otherRulesList');
-  const allContainer = $('allMappingsList');
-  matchedContainer.innerHTML = '';
-  otherContainer.innerHTML = '';
-  allContainer.innerHTML = '';
+function renderCurrentPageTab() {
+  const matched = getMatchedRules();
+  const container = $('matchedRulesList');
+  const syncMatchedBtn = $('btnSyncMatched');
+  container.innerHTML = '';
 
-  const matched = [];
-  const others = [];
-  for (const rule of state.mappings) {
-    if (rule.enabled && state.currentUrl && urlMatchesRule(state.currentUrl, rule)) {
-      matched.push(rule);
-    } else if (rule.enabled) {
-      others.push(rule);
-    }
-  }
+  syncMatchedBtn.classList.toggle('hidden', matched.length <= 1);
 
   if (matched.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-box';
-    empty.textContent = state.currentDisplayUrl
-      ? '当前网址尚未配置 Apifox 映射，点击上方「+ 绑定当前网址」即可快速创建。'
-      : '当前标签页不是普通网页，可直接同步下方已配置的映射。';
-    matchedContainer.appendChild(empty);
-  } else {
-    for (const rule of matched) {
-      matchedContainer.appendChild(createRuleCardElement(rule, { isMatched: true }));
+    const msg = document.createElement('div');
+    msg.textContent = state.currentDisplayUrl
+      ? '当前页面还没有配置 Apifox 映射'
+      : '当前标签页不是普通网页，可切换到「映射配置」管理全部映射';
+    empty.appendChild(msg);
+
+    if (state.currentUrl) {
+      const cta = document.createElement('button');
+      cta.type = 'button';
+      cta.className = 'btn btn-sm btn-primary';
+      cta.textContent = '+ 为当前页创建映射';
+      cta.addEventListener('click', () => {
+        openRuleEditor(null, new URL(state.currentUrl).origin);
+      });
+      empty.appendChild(cta);
     }
+    container.appendChild(empty);
+    return;
   }
 
-  if (others.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'placeholder-note';
-    empty.textContent = '暂无其他启用映射';
-    otherContainer.appendChild(empty);
-  } else {
-    for (const rule of others) {
-      otherContainer.appendChild(createRuleCardElement(rule));
-    }
+  for (const rule of matched) {
+    container.appendChild(createRuleCardElement(rule, { isMatched: true }));
   }
+}
+
+function renderGroupedMappingsTab() {
+  const container = $('groupedMappingsList');
+  container.innerHTML = '';
 
   if (state.mappings.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'empty-box';
-    empty.textContent = '暂无网址映射，点击「+ 新增网址映射」或「导入配置」开始。';
-    allContainer.appendChild(empty);
-  } else {
-    for (const rule of state.mappings) {
-      allContainer.appendChild(createRuleCardElement(rule, { showManageBtns: true }));
-    }
+    const msg = document.createElement('div');
+    msg.textContent = '暂无映射配置，点击上方「+ 新增映射」或「导入」开始';
+    empty.appendChild(msg);
+    container.appendChild(empty);
+    return;
   }
+
+  // Naturally group mappings by Team / Project (no artificial grouping tags needed)
+  const groups = new Map();
+  for (const rule of state.mappings) {
+    const key = rule.projectId ? `p:${rule.projectId}` : `u:${rule.projectName || '未分组'}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        teamName: rule.teamName || '',
+        projectName: rule.projectName || (rule.projectId ? `项目 #${rule.projectId}` : '未绑定项目'),
+        rules: [],
+      });
+    }
+    groups.get(key).rules.push(rule);
+  }
+
+  for (const group of groups.values()) {
+    const section = document.createElement('section');
+    section.className = 'project-group';
+
+    const head = document.createElement('div');
+    head.className = 'project-group-head';
+
+    const title = document.createElement('div');
+    title.className = 'project-group-title';
+    if (group.teamName) {
+      const teamSpan = document.createElement('span');
+      teamSpan.className = 'project-group-team';
+      teamSpan.textContent = `${group.teamName} /`;
+      title.appendChild(teamSpan);
+    }
+    const projSpan = document.createElement('span');
+    projSpan.textContent = group.projectName;
+    title.appendChild(projSpan);
+
+    const countSpan = document.createElement('span');
+    countSpan.className = 'project-group-count';
+    countSpan.textContent = `${group.rules.length} 条`;
+
+    head.append(title, countSpan);
+    section.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'rule-list';
+    for (const rule of group.rules) {
+      list.appendChild(
+        createRuleCardElement(rule, { showManageBtns: true, hideProjectInRoute: true })
+      );
+    }
+    section.appendChild(list);
+    container.appendChild(section);
+  }
+}
+
+function renderAllLists() {
+  $('mappingCount').textContent = String(state.mappings.length);
+  renderCurrentPageTab();
+  renderGroupedMappingsTab();
 }
 
 async function renderLogs() {
@@ -341,32 +366,26 @@ async function renderLogs() {
     container.innerHTML = '<div class="placeholder-note">暂无同步记录</div>';
     return;
   }
-  for (const item of logs.slice(0, 15)) {
+  for (const item of logs.slice(0, 12)) {
     const div = document.createElement('div');
     div.className = `log-item${item.ok ? '' : ' err'}`;
     const main = document.createElement('div');
     main.textContent = `${item.ok ? '✓' : '✕'} [${item.ruleName || '-'}] ${item.message || ''}`;
     const meta = document.createElement('div');
     meta.className = 'log-meta';
-    meta.textContent = `${formatTime(item.time)} · ${item.trigger === 'auto' ? '自动同步' : '手动同步'}`;
+    meta.textContent = `${formatTime(item.time)} · ${item.trigger === 'auto' ? '自动' : '手动'}`;
     div.append(main, meta);
     container.appendChild(div);
   }
 }
 
-/* ==================== 3-Step Editor Renderers ==================== */
-
-function renderEnvGroupSegment() {
-  document.querySelectorAll('#editEnvGroupSegment .seg-opt').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.group === state.editEnvGroup);
-  });
-}
+/* ==================== 3-Step Editor ==================== */
 
 function renderTeamPills() {
   const container = $('teamPillList');
   container.innerHTML = '';
   if (state.teamsCache.length === 0) {
-    container.innerHTML = '<div class="placeholder-note">暂未拉取到团队，请确认 Token 有效后点“刷新列表”</div>';
+    container.innerHTML = '<div class="placeholder-note">暂未拉取到团队，请确认 Token 后点“刷新”</div>';
     return;
   }
 
@@ -403,7 +422,7 @@ function renderProjectTiles() {
 
   if (!state.selectedTeamId) {
     countLabel.textContent = '';
-    container.innerHTML = '<div class="placeholder-note">请先在 Step 1 选择一个团队</div>';
+    container.innerHTML = '<div class="placeholder-note">请先选择团队</div>';
     return;
   }
 
@@ -416,9 +435,9 @@ function renderProjectTiles() {
     return p.name.toLowerCase().includes(kw) || String(p.id).includes(kw);
   });
 
-  countLabel.textContent = `${filtered.length} 个项目`;
+  countLabel.textContent = `${filtered.length} 个`;
   if (filtered.length === 0) {
-    container.innerHTML = '<div class="placeholder-note">该团队下无匹配项目</div>';
+    container.innerHTML = '<div class="placeholder-note">无匹配项目</div>';
     return;
   }
 
@@ -462,7 +481,7 @@ function renderEnvTiles(envs) {
 
   updateEnvCounter(filtered.length);
   if (filtered.length === 0) {
-    container.innerHTML = '<div class="placeholder-note">选择项目后自动加载环境（已自动隐藏 Mock 环境）</div>';
+    container.innerHTML = '<div class="placeholder-note">选择项目后自动加载环境</div>';
     return;
   }
 
@@ -522,7 +541,7 @@ async function loadTeamsAndProjectsCatalog(silent = false) {
       showToast(`拉取失败：${err.message}`, 'err');
     }
   } finally {
-    btn.textContent = '刷新列表';
+    btn.textContent = '刷新';
   }
 }
 
@@ -531,7 +550,7 @@ async function loadEnvironmentsForProject(projectId, fallbackEnvs = [], autoDete
     renderEnvTiles(fallbackEnvs);
     return;
   }
-  $('envTileList').innerHTML = '<div class="placeholder-note">正在加载环境列表...</div>';
+  $('envTileList').innerHTML = '<div class="placeholder-note">正在加载环境...</div>';
   try {
     const data = await sendBgMessage({ type: 'LIST_ENVIRONMENTS', projectId: Number(projectId) });
     const envs = data.environments || [];
@@ -563,9 +582,9 @@ async function openRuleEditor(rule = null, prefillUrl = '') {
   const isEdit = Boolean(rule);
   const parsedPrefill = parseSourcePattern(prefillUrl);
 
-  $('editorTitle').textContent = isEdit ? `编辑：${rule.name}` : '新增网址映射';
+  $('editorTitle').textContent = isEdit ? `编辑：${rule.name}` : '新增映射';
   $('editRuleId').value = rule?.id || '';
-  $('editRuleName').value = rule?.name || parsedPrefill.sourceDomain || '';
+  $('editRuleName').value = rule?.name || '';
   $('editSourceUrl').value = rule?.sourceUrl || rule?.sourceDomain || parsedPrefill.sourceUrl || '';
   $('editMatchSubdomains').checked = rule ? rule.matchSubdomains !== false : true;
   $('editAutoSync').checked = rule ? Boolean(rule.autoSync) : false;
@@ -573,20 +592,17 @@ async function openRuleEditor(rule = null, prefillUrl = '') {
   $('editCookieKeys').value = Array.isArray(rule?.cookieKeys) ? rule.cookieKeys.join(', ') : '';
   $('editProjectFilter').value = '';
 
-  state.editEnvGroup = rule?.envGroup || 'nonprod';
   state.selectedTeamId = rule?.teamId ? Number(rule.teamId) : null;
   state.selectedProjectId = rule?.projectId ? Number(rule.projectId) : null;
   state.selectedEnvIds = new Set(
     (rule?.environments || []).map((e) => Number(e.id)).filter(Boolean)
   );
-  renderEnvGroupSegment();
 
   if (state.teamsCache.length === 0 && state.settings.apifoxToken) {
     $('teamPillList').innerHTML = '<div class="placeholder-note">正在拉取团队与项目...</div>';
     await loadTeamsAndProjectsCatalog(true);
   }
 
-  // Infer teamId from existing projectId if migrating old rule, or default to first team with projects
   if (!state.selectedTeamId && state.selectedProjectId) {
     const matchedProj = state.projectsCache.find((p) => Number(p.id) === Number(state.selectedProjectId));
     if (matchedProj?.teamId) {
@@ -594,8 +610,8 @@ async function openRuleEditor(rule = null, prefillUrl = '') {
     }
   }
   if (!state.selectedTeamId && state.teamsCache.length > 0) {
-    const firstWithProjects = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
-    state.selectedTeamId = Number(firstWithProjects.id);
+    const first = state.teamsCache.find((t) => t.projectCount > 0) || state.teamsCache[0];
+    state.selectedTeamId = Number(first.id);
   }
 
   renderTeamPills();
@@ -612,11 +628,6 @@ function closeRuleEditor() {
   $('ruleEditor').classList.add('hidden');
 }
 
-function isProdEnvName(name) {
-  const lower = String(name || '').toLowerCase();
-  return lower.includes('正式') || lower.includes('线上') || lower.includes('prod') || lower.includes('online');
-}
-
 async function handleSaveRule() {
   const existingId = $('editRuleId').value.trim();
   const parsed = parseSourcePattern($('editSourceUrl').value);
@@ -628,7 +639,7 @@ async function handleSaveRule() {
   const existingRule = state.mappings.find((m) => m.id === existingId);
   const projectId = state.selectedProjectId || existingRule?.projectId || null;
   if (!projectId) {
-    showToast('请按步骤选择团队和目标项目', 'err');
+    showToast('请先选择团队和目标项目', 'err');
     return;
   }
 
@@ -653,14 +664,13 @@ async function handleSaveRule() {
     }
   }
   if (selectedEnvs.length === 0) {
-    showToast('请至少勾选一个目标环境', 'err');
+    showToast('请至少选择一个目标环境', 'err');
     return;
   }
 
   const newRule = {
     id: existingId || generateRuleId(),
     name: $('editRuleName').value.trim() || parsed.sourceDomain,
-    envGroup: state.editEnvGroup,
     sourceUrl: parsed.sourceUrl,
     sourceDomain: parsed.sourceDomain,
     pathPrefix: parsed.pathPrefix,
@@ -684,7 +694,7 @@ async function handleSaveRule() {
   state.mappings = await saveMappings(state.mappings);
   closeRuleEditor();
   renderAllLists();
-  showToast(`已保存映射「${newRule.name}」`, 'ok');
+  showToast(`已保存「${newRule.name}」`, 'ok');
 }
 
 async function refreshConnection() {
@@ -703,7 +713,7 @@ async function detectCurrentTab() {
   state.currentUrl = isHttp ? tab.url : '';
   if (isHttp) {
     const u = new URL(tab.url);
-    state.currentDisplayUrl = `${u.protocol}//${u.host}${u.pathname === '/' ? '' : u.pathname}`;
+    state.currentDisplayUrl = `${u.host}${u.pathname === '/' ? '' : u.pathname}`;
     try {
       const res = await sendBgMessage({ type: 'GET_COOKIE_FOR_URL', url: tab.url });
       state.currentCookieCount = res.count || 0;
@@ -729,14 +739,7 @@ function bindEvents() {
     $('settingApifoxToken').focus();
   });
 
-  $('toggleAutoSync').addEventListener('change', async (e) => {
-    state.settings = await saveSettings({ autoSyncEnabled: e.target.checked });
-    $('settingAutoSync').checked = state.settings.autoSyncEnabled;
-    showToast(e.target.checked ? '已开启自动同步' : '已关闭自动同步', 'ok');
-  });
-
   $('btnQuickAddCurrent').addEventListener('click', () => {
-    switchTab('mappings');
     const prefill = state.currentUrl ? new URL(state.currentUrl).origin : '';
     openRuleEditor(null, prefill);
   });
@@ -749,7 +752,7 @@ function bindEvents() {
     try {
       const res = await sendBgMessage({ type: 'GET_COOKIE_FOR_URL', url: state.currentUrl });
       if (!res.cookieHeader) {
-        showToast('当前网址下无 Cookie', 'err');
+        showToast('当前页面无 Cookie', 'err');
         return;
       }
       await navigator.clipboard.writeText(res.cookieHeader);
@@ -759,10 +762,32 @@ function bindEvents() {
     }
   });
 
+  $('btnSyncMatched').addEventListener('click', async () => {
+    const matched = getMatchedRules();
+    if (matched.length === 0) return;
+    const btn = $('btnSyncMatched');
+    btn.textContent = '同步中...';
+    let okCount = 0;
+    let failCount = 0;
+    for (const rule of matched) {
+      try {
+        const res = await sendBgMessage({ type: 'SYNC_RULE', ruleId: rule.id });
+        if (res.ok) okCount += 1;
+        else failCount += 1;
+      } catch {
+        failCount += 1;
+      }
+    }
+    state.syncStatus = await loadSyncStatus();
+    renderAllLists();
+    btn.textContent = '同步全部命中';
+    showToast(`同步完成：成功 ${okCount} 条${failCount ? `，失败 ${failCount} 条` : ''}`, failCount ? 'err' : 'ok');
+  });
+
   $('btnSyncAll').addEventListener('click', async () => {
     const btn = $('btnSyncAll');
     btn.disabled = true;
-    btn.textContent = '同步中...';
+    btn.textContent = '同步中';
     try {
       const results = await sendBgMessage({ type: 'SYNC_ALL' });
       state.syncStatus = await loadSyncStatus();
@@ -770,14 +795,14 @@ function bindEvents() {
       const okCount = results.filter((r) => r.ok).length;
       const failCount = results.filter((r) => !r.ok).length;
       showToast(
-        `批量同步完成：成功 ${okCount} 条${failCount ? `，失败/无 Cookie ${failCount} 条` : ''}`,
+        `全部同步完成：成功 ${okCount} 条${failCount ? `，失败/无 Cookie ${failCount} 条` : ''}`,
         failCount ? 'err' : 'ok'
       );
     } catch (err) {
-      showToast(`批量同步失败：${err.message}`, 'err');
+      showToast(`同步失败：${err.message}`, 'err');
     } finally {
       btn.disabled = false;
-      btn.textContent = '全部一键同步';
+      btn.textContent = '全部同步';
     }
   });
 
@@ -788,13 +813,6 @@ function bindEvents() {
   $('btnCloseEditor').addEventListener('click', closeRuleEditor);
   $('btnCancelEdit').addEventListener('click', closeRuleEditor);
   $('btnSaveRule').addEventListener('click', handleSaveRule);
-
-  document.querySelectorAll('#editEnvGroupSegment .seg-opt').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.editEnvGroup = btn.dataset.group;
-      renderEnvGroupSegment();
-    });
-  });
 
   $('btnUseCurrentUrl').addEventListener('click', () => {
     if (!state.currentUrl) {
@@ -816,23 +834,20 @@ function bindEvents() {
 
   $('editProjectFilter').addEventListener('input', () => renderProjectTiles());
 
-  $('btnSelectProdEnvs').addEventListener('click', () => {
+  $('btnSelectAllEnvs').addEventListener('click', () => {
     const envs = state.environmentsByProject[state.selectedProjectId] || [];
-    state.selectedEnvIds = new Set(
-      envs.filter((e) => !e.isMock && isProdEnvName(e.name)).map((e) => Number(e.id))
-    );
-    state.editEnvGroup = 'prod';
-    renderEnvGroupSegment();
+    state.selectedEnvIds = new Set(envs.filter((e) => !e.isMock).map((e) => Number(e.id)));
     renderEnvTiles(envs);
   });
 
-  $('btnSelectNonProdEnvs').addEventListener('click', () => {
-    const envs = state.environmentsByProject[state.selectedProjectId] || [];
-    state.selectedEnvIds = new Set(
-      envs.filter((e) => !e.isMock && !isProdEnvName(e.name)).map((e) => Number(e.id))
-    );
-    state.editEnvGroup = 'nonprod';
-    renderEnvGroupSegment();
+  $('btnInvertEnvs').addEventListener('click', () => {
+    const envs = (state.environmentsByProject[state.selectedProjectId] || []).filter((e) => !e.isMock);
+    const next = new Set();
+    for (const env of envs) {
+      const id = Number(env.id);
+      if (!state.selectedEnvIds.has(id)) next.add(id);
+    }
+    state.selectedEnvIds = next;
     renderEnvTiles(envs);
   });
 
@@ -851,7 +866,7 @@ function bindEvents() {
     a.download = 'apifox-cookie-mappings.json';
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已导出团队配置 JSON（不含 Token 与 Cookie）', 'ok');
+    showToast('已导出配置 JSON（不含 Token 与 Cookie）', 'ok');
   });
 
   $('btnImportConfig').addEventListener('click', () => {
@@ -867,7 +882,7 @@ function bindEvents() {
       const imported = parseTeamImportPayload(text);
       state.mappings = await saveMappings(imported);
       renderAllLists();
-      showToast(`已导入 ${state.mappings.length} 条网址映射`, 'ok');
+      showToast(`已导入 ${state.mappings.length} 条映射`, 'ok');
     } catch (err) {
       showToast(`导入失败：${err.message}`, 'err');
     }
@@ -883,25 +898,29 @@ function bindEvents() {
         apifoxApiBaseUrl: $('settingApiBaseUrl').value.trim(),
         autoSyncEnabled: $('settingAutoSync').checked,
       });
-      $('toggleAutoSync').checked = state.settings.autoSyncEnabled;
       const conn = await refreshConnection();
       if (conn.connected) {
         state.teamsCache = [];
         state.projectsCache = [];
-        showToast(`连接成功！可用 ${conn.projectCount} 个项目`, 'ok');
+        showToast(`连接成功，可用 ${conn.projectCount} 个项目`, 'ok');
       } else {
         showToast(`连接失败：${conn.error || '请检查令牌'}`, 'err');
       }
     } finally {
       btn.disabled = false;
-      btn.textContent = '保存并验证连接';
+      btn.textContent = '保存并验证';
     }
+  });
+
+  $('settingAutoSync').addEventListener('change', async (e) => {
+    state.settings = await saveSettings({ autoSyncEnabled: e.target.checked });
+    showToast(e.target.checked ? '已开启自动同步' : '已关闭自动同步', 'ok');
   });
 
   $('btnClearMappings').addEventListener('click', async () => {
     state.mappings = await saveMappings([]);
     renderAllLists();
-    showToast('已清空全部网址映射', 'ok');
+    showToast('已清空全部映射配置', 'ok');
   });
 
   $('btnRefreshLogs').addEventListener('click', renderLogs);
@@ -912,7 +931,6 @@ async function init() {
   state.mappings = await loadMappings();
   state.syncStatus = await loadSyncStatus();
 
-  $('toggleAutoSync').checked = Boolean(state.settings.autoSyncEnabled);
   $('settingApifoxToken').value = state.settings.apifoxToken || '';
   $('settingApiBaseUrl').value = state.settings.apifoxApiBaseUrl || 'https://api.apifox.com';
   $('settingAutoSync').checked = Boolean(state.settings.autoSyncEnabled);

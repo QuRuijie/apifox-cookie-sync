@@ -1,31 +1,26 @@
 :root {
-  --bg: #f4f6fa;
+  --bg: #f5f7fb;
   --surface: #ffffff;
   --surface-subtle: #f8fafc;
-  --border: rgba(15, 23, 42, 0.09);
-  --border-strong: rgba(15, 23, 42, 0.16);
+  --border: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.15);
   --text: #0f172a;
   --text-secondary: #475569;
   --text-muted: #94a3b8;
   --primary: #4f46e5;
   --primary-hover: #4338ca;
   --primary-soft: #eef2ff;
-  --primary-ring: rgba(79, 70, 229, 0.18);
+  --primary-ring: rgba(79, 70, 229, 0.16);
   --success: #059669;
   --success-soft: #ecfdf5;
   --warn: #d97706;
   --warn-soft: #fffbeb;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
-  --prod: #7c3aed;
-  --prod-soft: #f5f3ff;
-  --nonprod: #0284c7;
-  --nonprod-soft: #f0f9ff;
   --radius-sm: 7px;
   --radius-md: 10px;
   --radius-lg: 12px;
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
 }
 
 * {
@@ -36,8 +31,8 @@ html,
 body {
   margin: 0;
   padding: 0;
-  width: 480px;
-  height: 600px;
+  width: 460px;
+  height: 580px;
   overflow: hidden;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
   font-size: 13px;
@@ -50,12 +45,16 @@ body {
   display: none !important;
 }
 
+.no-mb {
+  margin-bottom: 0 !important;
+}
+
 .app {
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 480px;
-  height: 600px;
+  width: 460px;
+  height: 580px;
   background: var(--bg);
 }
 
@@ -78,9 +77,9 @@ body {
 }
 
 .brand-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   flex-shrink: 0;
 }
 
@@ -93,13 +92,12 @@ body {
   font-size: 14px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  line-height: 1.25;
 }
 
 .brand-sub {
   font-size: 11px;
   color: var(--text-secondary);
-  margin-top: 2px;
+  margin-top: 1px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -110,7 +108,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 9px;
+  padding: 3px 9px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
@@ -154,7 +152,6 @@ body {
 .tabs {
   flex-shrink: 0;
   display: flex;
-  gap: 4px;
   padding: 0 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -184,8 +181,8 @@ body {
 .tab-btn.active::after {
   content: "";
   position: absolute;
-  left: 14px;
-  right: 14px;
+  left: 18px;
+  right: 18px;
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
@@ -196,8 +193,8 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 17px;
+  min-width: 17px;
+  height: 16px;
   padding: 0 5px;
   margin-left: 4px;
   border-radius: 999px;
@@ -211,7 +208,7 @@ body {
   color: var(--primary);
 }
 
-/* Viewport & Panels */
+/* Viewport */
 .viewport {
   flex: 1;
   min-height: 0;
@@ -227,7 +224,7 @@ body {
   display: block;
 }
 
-/* Hero Card */
+/* Hero Card (Current Page) */
 .hero-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -259,7 +256,6 @@ body {
   margin-top: 2px;
   font-size: 13px;
   font-weight: 700;
-  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -278,7 +274,6 @@ body {
 .hero-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   margin-top: 10px;
   padding-top: 10px;
@@ -300,12 +295,46 @@ body {
 .section-title {
   font-size: 12px;
   font-weight: 700;
-  color: var(--text);
+  color: var(--text-secondary);
 }
 
-.section-bar.muted .section-title {
+/* Project Auto-Groups in Tab 2 */
+.group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.project-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.project-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.project-group-title {
+  font-size: 11.5px;
+  font-weight: 700;
   color: var(--text-secondary);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.project-group-team {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.project-group-count {
+  font-size: 10.5px;
+  color: var(--text-muted);
 }
 
 /* Cards */
@@ -325,7 +354,7 @@ body {
 }
 
 .card-desc {
-  margin: 0 0 11px;
+  margin: 0 0 10px;
   font-size: 11.5px;
   color: var(--text-secondary);
   line-height: 1.5;
@@ -339,7 +368,7 @@ body {
   color: var(--primary);
 }
 
-/* Rule List & Cards */
+/* Rule Cards */
 .rule-list {
   display: flex;
   flex-direction: column;
@@ -352,16 +381,15 @@ body {
   border-radius: var(--radius-lg);
   padding: 11px 12px;
   box-shadow: var(--shadow-xs);
-  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .rule-card.matched {
-  border-color: rgba(79, 70, 229, 0.35);
-  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.08);
+  border-color: rgba(79, 70, 229, 0.28);
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.06);
 }
 
 .rule-card.disabled {
-  opacity: 0.58;
+  opacity: 0.56;
 }
 
 .rule-top {
@@ -374,8 +402,7 @@ body {
 .rule-title-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -383,39 +410,23 @@ body {
   font-size: 13px;
   font-weight: 700;
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.tag {
-  display: inline-flex;
-  align-items: center;
+.tag-auto {
+  flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 5px;
   font-size: 10px;
   font-weight: 700;
-}
-
-.tag-prod {
-  background: var(--prod-soft);
-  color: var(--prod);
-}
-
-.tag-nonprod {
-  background: var(--nonprod-soft);
-  color: var(--nonprod);
-}
-
-.tag-custom {
-  background: #f1f5f9;
-  color: var(--text-secondary);
-}
-
-.tag-auto {
   background: var(--success-soft);
   color: var(--success);
 }
 
 .rule-route {
-  margin-top: 7px;
+  margin-top: 6px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -519,7 +530,6 @@ body {
 .btn-primary {
   background: var(--primary);
   color: #ffffff;
-  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.25);
 }
 
 .btn-primary:hover {
@@ -593,13 +603,14 @@ body {
   background: var(--primary-soft);
 }
 
-/* Toggle Switch */
+/* Switch */
 .switch-wrap {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .switch-input {
@@ -616,7 +627,6 @@ body {
   border-radius: 999px;
   background: #cbd5e1;
   transition: background 0.18s;
-  flex-shrink: 0;
 }
 
 .switch-track::after {
@@ -640,27 +650,17 @@ body {
   transform: translateX(14px);
 }
 
-.switch-label {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
 /* Toolbar */
 .toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 /* Form Elements */
 .form-field {
   margin-bottom: 10px;
-}
-
-.form-field.no-mb {
-  margin-bottom: 0;
 }
 
 .field-top {
@@ -711,32 +711,23 @@ body {
   gap: 10px;
 }
 
-/* Segmented Control */
-.segmented {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  background: #eef2f7;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  gap: 2px;
+/* Collapsible Advanced Section */
+.advanced-fold {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
 }
 
-.seg-opt {
-  border: none;
-  background: transparent;
-  padding: 5px 4px;
-  border-radius: 5px;
+.advanced-fold summary {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s;
+  user-select: none;
 }
 
-.seg-opt.active {
-  background: var(--surface);
-  color: var(--primary);
-  box-shadow: var(--shadow-xs);
+.advanced-body {
+  margin-top: 10px;
 }
 
 /* Editor Full-height Sheet */
@@ -807,10 +798,9 @@ body {
   padding: 10px 14px;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 8px rgba(15, 23, 42, 0.04);
 }
 
-/* Step Cards inside Editor */
+/* Step Cards */
 .step-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -847,7 +837,6 @@ body {
 .step-title {
   font-size: 12.5px;
   font-weight: 700;
-  color: var(--text);
 }
 
 .push-right {
@@ -860,14 +849,7 @@ body {
   color: var(--primary);
 }
 
-.toggle-strip {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding-top: 4px;
-}
-
-/* Step 1: Team Pill Selector */
+/* Team Pills */
 .team-pills {
   display: flex;
   flex-wrap: wrap;
@@ -899,7 +881,6 @@ body {
   background: var(--primary);
   border-color: var(--primary);
   color: #ffffff;
-  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.28);
 }
 
 .team-pill-count {
@@ -915,14 +896,13 @@ body {
   color: #ffffff;
 }
 
-/* Step 2: Project Tile Grid */
+/* Project Grid */
 .project-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
-  max-height: 132px;
+  max-height: 128px;
   overflow-y: auto;
-  padding-right: 2px;
 }
 
 .project-tile {
@@ -973,7 +953,7 @@ body {
   opacity: 1;
 }
 
-/* Step 3: Environment Selectable Tile Grid (No broken native checkboxes!) */
+/* Environment Grid */
 .quick-bar {
   display: flex;
   gap: 6px;
@@ -984,9 +964,8 @@ body {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 7px;
-  max-height: 168px;
+  max-height: 162px;
   overflow-y: auto;
-  padding-right: 2px;
 }
 
 .env-tile {
@@ -1064,13 +1043,17 @@ body {
   white-space: nowrap;
 }
 
-/* Settings Rows & Logs */
+/* Settings & Logs */
 .setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 0 12px;
+  padding: 6px 0 10px;
+}
+
+.setting-row.compact-row {
+  padding: 2px 0;
 }
 
 .setting-row-title {
@@ -1087,16 +1070,15 @@ body {
 .card-footer-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
+  justify-content: flex-start;
+  padding-top: 2px;
 }
 
 .logs-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 185px;
+  max-height: 170px;
   overflow-y: auto;
 }
 
@@ -1121,8 +1103,12 @@ body {
 
 /* Empty & Placeholders */
 .empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   text-align: center;
-  padding: 20px 14px;
+  padding: 24px 16px;
   font-size: 12px;
   color: var(--text-secondary);
   background: var(--surface);
@@ -1144,7 +1130,7 @@ body {
   bottom: 14px;
   transform: translateX(-50%);
   z-index: 50;
-  max-width: 430px;
+  max-width: 410px;
   padding: 8px 14px;
   border-radius: 999px;
   font-size: 12px;

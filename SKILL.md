@@ -8,7 +8,7 @@ description: >
 
 # Apifox Cookie Sync Skill
 
-本技能内置一个**纯 Chrome Manifest V3 扩展**（零后台线程、零本地桥接、Mac/Windows/Linux 通用），支持在插件内可视化配置「网页网址/域名 → Apifox 项目 & 环境」映射，并直连 Apifox OpenAPI 同步 Cookie。
+本技能内置一个**纯 Chrome Manifest V3 扩展**（零后台线程、零本地桥接、Mac/Windows/Linux 通用），按「团队 → 项目 → 环境」配置网址映射并直连 Apifox OpenAPI 同步 Cookie。
 
 ## 组件位置
 
@@ -18,12 +18,11 @@ description: >
 
 ## 安装与使用指引
 
-1. Chrome 打开 `chrome://extensions/` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择本技能目录下的 `extension/`。
-2. 在 Apifox「账号设置 → API 访问令牌」生成一个 `APS-` Token，粘贴到插件「设置 & 记录」页点击「保存并验证连接」。
-3. 在「网址映射」页可视化管理「网址 → Apifox 项目 & 环境」映射（支持筛选项目、一键全选线下环境共用 Cookie、自动识别 `cookie`/`Cookie` 变量名大小写、导出/导入不含凭据的团队 JSON）。
-4. 点击「同步」即更新对应 Apifox 环境的变量；也可开启「自动同步」在登录态变动时自动同步，或点击「复制」按钮手动粘贴到 Apifox `Local Value`。
+1. Chrome 打开 `chrome://extensions/` → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择本目录下的 `extension/`。
+2. 在 Apifox「Personal Access Tokens」生成 `APS-` 令牌，在插件「设置」页粘贴并点击「保存并验证」。
+3. 打开业务网页，在「当前页」点「+ 添加当前页映射」（或在「映射配置」按团队/项目管理映射），依次选择团队 → 项目 → 环境后即可一键同步或开启自动同步。
 
 ## 安全红线
 
 - 严禁将任何个人 Cookie 或 `APS-` Token 写入本仓库文件或团队共享 JSON。
-- 提醒用户：直连更新的是 Apifox 云端 `Shared Value`（团队可见），正式环境建议仅按需手动点击同步，或用「复制」粘贴到 `Local Value`。
+- 直连更新的是 Apifox 云端 `Shared Value`，如不想覆盖共享值可使用「复制 Cookie」手动粘贴到 Apifox 的 `Local Value`。

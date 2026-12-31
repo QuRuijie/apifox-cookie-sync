@@ -8,102 +8,86 @@
 </head>
 <body>
   <div class="app">
-    <!-- 顶部品牌与连接状态 -->
+    <!-- 顶部栏 -->
     <header class="header">
       <div class="brand">
         <img src="../icons/icon-48.png" alt="Logo" class="brand-icon">
         <div class="brand-text">
           <h1 class="brand-title">Apifox Cookie Sync</h1>
-          <div class="brand-sub" id="connStatusText">正在检测 Apifox 连接...</div>
+          <div class="brand-sub" id="connStatusText">正在检测连接...</div>
         </div>
       </div>
       <span class="status-pill" id="connBadge">检测中</span>
     </header>
 
-    <!-- 未配置 Token 引导横幅 -->
+    <!-- 未配置 Token 引导 -->
     <section class="setup-banner hidden" id="tokenBanner">
-      <div class="setup-banner-text">尚未配置 Apifox 令牌（APS-...），填写后即可直连同步</div>
-      <button type="button" class="btn btn-xs btn-primary" id="btnGoSettings">去配置</button>
+      <span>请先在「设置」中填入 Apifox 令牌（APS-...）</span>
+      <button type="button" class="btn btn-xs btn-primary" id="btnGoSettings">去设置</button>
     </section>
 
-    <!-- 顶部导航 Tabs -->
-    <nav class="tabs" id="mainTabs">
-      <button type="button" class="tab-btn active" data-tab="sync">当前页同步</button>
+    <!-- 3 个简洁 Tab -->
+    <nav class="tabs">
+      <button type="button" class="tab-btn active" data-tab="current">当前页</button>
       <button type="button" class="tab-btn" data-tab="mappings">
-        网址映射 <span class="tab-badge" id="mappingCount">0</span>
+        映射配置 <span class="tab-badge" id="mappingCount">0</span>
       </button>
-      <button type="button" class="tab-btn" data-tab="settings">设置 &amp; 记录</button>
+      <button type="button" class="tab-btn" data-tab="settings">设置</button>
     </nav>
 
     <!-- 主内容滚动区 -->
     <div class="viewport">
-      <!-- TAB 1: 当前页同步 -->
-      <main class="tab-panel active" id="tab-sync">
+      <!-- TAB 1: 当前页 -->
+      <main class="tab-panel active" id="tab-current">
         <section class="hero-card">
           <div class="hero-top">
             <div class="hero-url-wrap">
-              <span class="meta-label">当前浏览网址</span>
+              <span class="meta-label">当前页面</span>
               <div class="hero-url" id="currentUrlText">-</div>
             </div>
             <span class="cookie-badge" id="currentCookieCount">0 Cookies</span>
           </div>
           <div class="hero-actions">
-            <div class="btn-group">
-              <button type="button" class="btn btn-sm btn-soft" id="btnQuickAddCurrent">+ 绑定当前网址</button>
-              <button type="button" class="btn btn-sm btn-outline" id="btnCopyCurrentCookie">复制 Cookie</button>
-            </div>
-            <label class="switch-wrap" title="仅对开启了“自动同步”的映射生效">
-              <input type="checkbox" class="switch-input" id="toggleAutoSync">
-              <span class="switch-track"></span>
-              <span class="switch-label">自动同步</span>
-            </label>
+            <button type="button" class="btn btn-sm btn-soft" id="btnQuickAddCurrent">+ 添加当前页映射</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnCopyCurrentCookie">复制 Cookie</button>
           </div>
         </section>
 
         <div class="section-bar">
-          <span class="section-title">当前页命中的映射</span>
-          <button type="button" class="btn btn-xs btn-primary" id="btnSyncAll">全部一键同步</button>
+          <span class="section-title">命中的映射</span>
+          <button type="button" class="text-btn hidden" id="btnSyncMatched">同步全部命中</button>
         </div>
         <div id="matchedRulesList" class="rule-list"></div>
-
-        <div class="section-bar muted">
-          <span class="section-title">其他已启用映射</span>
-        </div>
-        <div id="otherRulesList" class="rule-list"></div>
       </main>
 
-      <!-- TAB 2: 网址映射列表 -->
+      <!-- TAB 2: 映射配置（按 团队/项目 自动分组） -->
       <main class="tab-panel" id="tab-mappings">
         <div class="toolbar">
-          <button type="button" class="btn btn-sm btn-primary" id="btnNewRule">+ 新增网址映射</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnNewRule">+ 新增映射</button>
           <div class="btn-group">
-            <button type="button" class="btn btn-sm btn-outline" id="btnExportConfig">导出配置</button>
-            <button type="button" class="btn btn-sm btn-outline" id="btnImportConfig">导入配置</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnSyncAll">全部同步</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnImportConfig">导入</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnExportConfig">导出</button>
             <input type="file" id="importFileInput" accept=".json,application/json" class="hidden">
           </div>
         </div>
-        <div id="allMappingsList" class="rule-list"></div>
+        <div id="groupedMappingsList" class="group-list"></div>
       </main>
 
-      <!-- TAB 3: 设置 & 同步记录 -->
+      <!-- TAB 3: 设置 -->
       <main class="tab-panel" id="tab-settings">
         <section class="card">
           <h2 class="card-heading">Apifox 访问令牌</h2>
           <p class="card-desc">
-            前往 Apifox「头像 → Personal Access Tokens」新建 <code>APS-</code> 令牌粘贴于此（仅存于本机 Chrome，不导出）。
+            在 Apifox「头像 → Personal Access Tokens」生成 <code>APS-</code> 令牌粘贴到下方，仅存于本机 Chrome。
           </p>
           <div class="form-field">
-            <label class="field-label" for="settingApifoxToken">Personal Access Token</label>
             <input type="password" class="input" id="settingApifoxToken" placeholder="APS-xxxxxxxxxxxxxxxx">
           </div>
-          <div class="form-field">
-            <label class="field-label" for="settingApiBaseUrl">API 地址（默认无需修改）</label>
-            <input type="text" class="input" id="settingApiBaseUrl" placeholder="https://api.apifox.com">
-          </div>
           <div class="setting-row">
-            <div class="setting-row-text">
-              <div class="setting-row-title">Cookie 变动自动同步</div>
-              <div class="setting-row-sub">仅对映射规则中开启了“自动同步”的条目生效</div>
+            <div>
+              <div class="setting-row-title">自动同步</div>
+              <div class="setting-row-sub">Cookie 变动时自动同步已开启“自动”的映射</div>
             </div>
             <label class="switch-wrap">
               <input type="checkbox" class="switch-input" id="settingAutoSync">
@@ -111,9 +95,19 @@
             </label>
           </div>
           <div class="card-footer-row">
-            <button type="button" class="btn btn-sm btn-primary" id="btnSaveSettings">保存并验证连接</button>
-            <button type="button" class="btn btn-sm btn-danger-outline" id="btnClearMappings">清空全部映射</button>
+            <button type="button" class="btn btn-sm btn-primary" id="btnSaveSettings">保存并验证</button>
           </div>
+
+          <details class="advanced-fold">
+            <summary>高级设置</summary>
+            <div class="advanced-body">
+              <div class="form-field">
+                <label class="field-label" for="settingApiBaseUrl">Apifox API 地址（默认无需修改）</label>
+                <input type="text" class="input" id="settingApiBaseUrl" placeholder="https://api.apifox.com">
+              </div>
+              <button type="button" class="btn btn-xs btn-danger-outline" id="btnClearMappings">清空全部映射配置</button>
+            </div>
+          </details>
         </section>
 
         <section class="card">
@@ -126,117 +120,111 @@
       </main>
     </div>
 
-    <!-- 全屏覆盖式编辑抽屉（彻底解决底部按钮裁切，三步清晰向导） -->
+    <!-- 全屏覆盖编辑抽屉 -->
     <section class="editor-sheet hidden" id="ruleEditor">
       <div class="sheet-header">
         <button type="button" class="icon-back-btn" id="btnCloseEditor" title="返回">←</button>
-        <div class="sheet-title-wrap">
-          <h2 class="sheet-title" id="editorTitle">新增网址映射</h2>
-          <div class="sheet-sub">按「团队 → 项目 → 环境」配置页面 Cookie 同步目标</div>
+        <div>
+          <h2 class="sheet-title" id="editorTitle">新增映射</h2>
+          <div class="sheet-sub">团队 → 项目 → 环境</div>
         </div>
       </div>
 
       <div class="sheet-body">
         <input type="hidden" id="editRuleId">
 
-        <!-- 区块 1：来源页面 -->
+        <!-- 页面来源 -->
         <div class="step-card">
-          <div class="step-head">
-            <span class="step-index">0</span>
-            <span class="step-title">页面与基本规则</span>
-          </div>
-
           <div class="form-field">
             <div class="field-top">
               <label class="field-label" for="editSourceUrl">网页网址 / 域名</label>
-              <button type="button" class="text-btn" id="btnUseCurrentUrl">填入当前网址</button>
+              <button type="button" class="text-btn" id="btnUseCurrentUrl">填入当前页</button>
             </div>
-            <input type="text" class="input" id="editSourceUrl" placeholder="如：https://dev.example.com">
+            <input type="text" class="input" id="editSourceUrl" placeholder="如：https://app.example.com">
           </div>
-
           <div class="grid-2">
-            <div class="form-field">
-              <label class="field-label" for="editRuleName">映射名称</label>
-              <input type="text" class="input" id="editRuleName" placeholder="如：后台系统 线下共用">
+            <div class="form-field no-mb">
+              <label class="field-label" for="editRuleName">名称（选填）</label>
+              <input type="text" class="input" id="editRuleName" placeholder="留空自动使用域名">
             </div>
-            <div class="form-field">
-              <span class="field-label">分组标签</span>
-              <div class="segmented" id="editEnvGroupSegment">
-                <button type="button" class="seg-opt" data-group="nonprod">线下</button>
-                <button type="button" class="seg-opt" data-group="prod">线上</button>
-                <button type="button" class="seg-opt" data-group="custom">自定义</button>
-              </div>
+            <div class="form-field no-mb">
+              <label class="field-label" for="editVariableName">环境变量名</label>
+              <input type="text" class="input" id="editVariableName" value="Cookie" placeholder="自动匹配大小写">
             </div>
-          </div>
-
-          <div class="toggle-strip">
-            <label class="switch-wrap">
-              <input type="checkbox" class="switch-input" id="editMatchSubdomains" checked>
-              <span class="switch-track"></span>
-              <span class="switch-label">匹配子域名</span>
-            </label>
-            <label class="switch-wrap">
-              <input type="checkbox" class="switch-input" id="editAutoSync">
-              <span class="switch-track"></span>
-              <span class="switch-label">Cookie 变动自动同步</span>
-            </label>
           </div>
         </div>
 
-        <!-- 区块 2：Step 1 选择团队 (Team) -->
+        <!-- Step 1: 团队 -->
         <div class="step-card">
           <div class="step-head">
             <span class="step-index">1</span>
-            <span class="step-title">选择团队（Team）</span>
-            <button type="button" class="text-btn push-right" id="btnRefreshCatalog">刷新列表</button>
+            <span class="step-title">选择团队</span>
+            <button type="button" class="text-btn push-right" id="btnRefreshCatalog">刷新</button>
           </div>
           <div id="teamPillList" class="team-pills">
-            <div class="placeholder-note">点击右上角“刷新列表”拉取你的 Apifox 团队</div>
+            <div class="placeholder-note">点击“刷新”拉取 Apifox 团队</div>
           </div>
         </div>
 
-        <!-- 区块 3：Step 2 选择项目 (Project) -->
+        <!-- Step 2: 项目 -->
         <div class="step-card">
           <div class="step-head">
             <span class="step-index">2</span>
-            <span class="step-title">选择项目（Project）</span>
+            <span class="step-title">选择项目</span>
             <span class="step-counter push-right" id="projectCountLabel"></span>
           </div>
-          <input type="text" class="input search-input" id="editProjectFilter" placeholder="搜索当前团队下的项目...">
+          <input type="text" class="input search-input" id="editProjectFilter" placeholder="搜索项目...">
           <div id="projectTileList" class="project-grid">
-            <div class="placeholder-note">请先在上方选择一个团队</div>
+            <div class="placeholder-note">请先选择团队</div>
           </div>
         </div>
 
-        <!-- 区块 4：Step 3 选择环境 (Environment) -->
+        <!-- Step 3: 环境 -->
         <div class="step-card">
           <div class="step-head">
             <span class="step-index">3</span>
-            <span class="step-title">选择环境（可多选共用 Cookie）</span>
+            <span class="step-title">选择环境</span>
             <span class="step-counter push-right" id="envSelectedCounter">已选 0</span>
           </div>
           <div class="quick-bar">
-            <button type="button" class="chip-btn" id="btnSelectProdEnvs">只选线上</button>
-            <button type="button" class="chip-btn" id="btnSelectNonProdEnvs">全选线下</button>
+            <button type="button" class="chip-btn" id="btnSelectAllEnvs">全选</button>
+            <button type="button" class="chip-btn" id="btnInvertEnvs">反选</button>
             <button type="button" class="chip-btn" id="btnClearEnvs">清空</button>
           </div>
           <div id="envTileList" class="env-grid">
-            <div class="placeholder-note">选择项目后自动加载环境（已自动隐藏 Mock 环境）</div>
+            <div class="placeholder-note">选择项目后自动加载环境</div>
           </div>
         </div>
 
-        <!-- 区块 5：变量与高级配置 -->
+        <!-- 自动同步 & 可折叠高级选项 -->
         <div class="step-card compact-card">
-          <div class="grid-2">
-            <div class="form-field no-mb">
-              <label class="field-label" for="editVariableName">环境变量名（自动匹配大小写）</label>
-              <input type="text" class="input" id="editVariableName" value="Cookie" placeholder="cookie 或 Cookie">
+          <div class="setting-row compact-row">
+            <div>
+              <div class="setting-row-title">Cookie 变动时自动同步</div>
+              <div class="setting-row-sub">需同时开启「设置」中的自动同步开关</div>
             </div>
-            <div class="form-field no-mb">
-              <label class="field-label" for="editCookieKeys">Cookie 字段过滤（留空 = 全部）</label>
-              <input type="text" class="input" id="editCookieKeys" placeholder="可选，逗号分隔">
-            </div>
+            <label class="switch-wrap">
+              <input type="checkbox" class="switch-input" id="editAutoSync">
+              <span class="switch-track"></span>
+            </label>
           </div>
+
+          <details class="advanced-fold">
+            <summary>高级选项（子域名 / 字段过滤）</summary>
+            <div class="advanced-body">
+              <div class="setting-row compact-row">
+                <span class="field-label no-mb">同时匹配子域名</span>
+                <label class="switch-wrap">
+                  <input type="checkbox" class="switch-input" id="editMatchSubdomains" checked>
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+              <div class="form-field no-mb" style="margin-top: 8px;">
+                <label class="field-label" for="editCookieKeys">仅同步指定 Cookie 字段（逗号分隔，留空 = 全部）</label>
+                <input type="text" class="input" id="editCookieKeys" placeholder="如：SESSION, TOKEN">
+              </div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -246,7 +234,6 @@
       </div>
     </section>
 
-    <!-- 悬浮毛玻璃 Toast（不抖动布局） -->
     <div class="toast hidden" id="toast"></div>
   </div>
 

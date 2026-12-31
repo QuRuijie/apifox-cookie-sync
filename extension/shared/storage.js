@@ -120,7 +120,6 @@ export function sanitizeMapping(raw) {
   return {
     id: String(raw.id || generateRuleId()),
     name: String(raw.name || parsed.sourceDomain).trim(),
-    envGroup: ['prod', 'nonprod', 'custom'].includes(raw.envGroup) ? raw.envGroup : 'custom',
     sourceUrl: parsed.sourceUrl,
     sourceDomain: parsed.sourceDomain,
     pathPrefix: raw.pathPrefix !== undefined ? String(raw.pathPrefix || '').trim() : parsed.pathPrefix,
