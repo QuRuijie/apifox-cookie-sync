@@ -1,0 +1,435 @@
+import {
+  STORAGE_KEYS,
+  appendSyncLog,
+  cookieDomainMatchesRule,
+  loadMappings,
+  loadSettings,
+  normalizeDomain,
+  updateSyncStatus,
+} from '../shared/storage.js';
+
+const AUTO_SYNC_ALARM = 'apifoxCookieSync.v2.autoSyncFlush';
+const AUTO_SYNC_COOLDOWN_MS = 8000;
+const APIFOX_API_VERSION = '2026-05-28';
+const APIFOX_CLI_VERSION = '2.2.7';
+
+const ENV_UPDATE_ALLOWED_FIELDS = [
+  'name',
+  'baseUrl',
+  'baseUrls',
+  'websocketBaseUrls',
+  'socketioBaseUrls',
+  'parameters',
+  'type',
+  'visibility',
+  'variables',
+  'ordering',
+  'tags',
+  'registrationCenters',
+  'servers',
+  'advancedSettings',
+];
+
+chrome.runtime.onInstalled.addListener(async () => {
+  await loadSettings();
+  await loadMappings();
+});
+
+async function collectCookiesForRule(rule) {
+  const domain = normalizeDomain(rule.sourceDomain || rule.sourceUrl);
+  if (!domain) {
+    return { cookieHeader: '', count: 0, keys: [] };
+  }
+
+  const pathPrefix = rule.pathPrefix ? `${rule.pathPrefix.replace(/\/+$/, '')}/` : '';
+  const queryPromises = [
+    chrome.cookies.getAll({ url: `https://${domain}/` }),
+    chrome.cookies.getAll({ url: `https://${domain}/api/` }),
+    chrome.cookies.getAll({ url: `http://${domain}/` }),
+    chrome.cookies.getAll({ domain }),
+  ];
+  if (pathPrefix) {
+    queryPromises.push(chrome.cookies.getAll({ url: `https://${domain}${pathPrefix}` }));
+    queryPromises.push(chrome.cookies.getAll({ url: `http://${domain}${pathPrefix}` }));
+  }
+
+  const results = await Promise.all(queryPromises);
+  const allCookies = results.flat().filter((c) => c && c.name);
+
+  // Less-specific (shorter domain / shorter path) first so exact host & deeper path win.
+  allCookies.sort((a, b) => {
+    const da = normalizeDomain(a.domain).length;
+    const db = normalizeDomain(b.domain).length;
+    if (da !== db) return da - db;
+    return (a.path || '').length - (b.path || '').length;
+  });
+
+  const mergedMap = new Map();
+  for (const c of allCookies) {
+    mergedMap.set(c.name, c.value);
+  }
+
+  const allowKeys =
+    Array.isArray(rule.cookieKeys) && rule.cookieKeys.length > 0
+      ? new Set(rule.cookieKeys.map((k) => k.trim()).filter(Boolean))
+      : null;
+
+  const pairs = [];
+  const keys = [];
+  for (const [name, value] of mergedMap.entries()) {
+    if (allowKeys && !allowKeys.has(name)) continue;
+    pairs.push(`${name}=${value}`);
+    keys.push(name);
+  }
+
+  return {
+    cookieHeader: pairs.join('; '),
+    count: pairs.length,
+    keys,
+  };
+}
+
+async function callApifoxApi(settings, path, { method = 'GET', projectId = null, payload = null } = {}) {
+  const token = (settings.apifoxToken || '').trim();
+  if (!token) {
+    throw new Error('请先在「设置」中填写 Apifox Access Token（APS-...）');
+  }
+
+  const baseUrl = (settings.apifoxApiBaseUrl || 'https://api.apifox.com').replace(/\/+$/, '');
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'X-apifox-Api-Version': APIFOX_API_VERSION,
+    'X-apifox-cli-version': APIFOX_CLI_VERSION,
+    Accept: 'application/json',
+  };
+  if (projectId) {
+    headers['X-Project-Id'] = String(projectId);
+  }
+
+  const init = { method, headers };
+  if (payload !== null) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(payload);
+  }
+
+  const resp = await fetch(`${baseUrl}/api/v1${path}`, init);
+  const raw = await resp.text();
+  let parsed = {};
+  try {
+    parsed = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new Error(`Apifox API 返回非 JSON 响应 (HTTP ${resp.status})`);
+  }
+
+  if (resp.status === 401) {
+    throw new Error('Apifox Access Token 无效或已过期，请在「设置」中重新填写');
+  }
+  if (!resp.ok || parsed.success === false) {
+    throw new Error(parsed.errorMessage || parsed.message || `Apifox API 错误 (HTTP ${resp.status})`);
+  }
+  return parsed.data !== undefined ? parsed.data : parsed;
+}
+
+function buildEnvUpdatePayload(currentEnv, variableName, variableValue) {
+  const payload = {};
+  for (const field of ENV_UPDATE_ALLOWED_FIELDS) {
+    if (currentEnv[field] !== undefined && currentEnv[field] !== null) {
+      payload[field] = currentEnv[field];
+    }
+  }
+
+  const existing = Array.isArray(currentEnv.variables)
+    ? currentEnv.variables
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({ ...item }))
+    : [];
+
+  let targetIdx = existing.findIndex((item) => item.name === variableName);
+  if (targetIdx === -1) {
+    const lowerTarget = String(variableName || '').toLowerCase();
+    targetIdx = existing.findIndex((item) => String(item.name || '').toLowerCase() === lowerTarget);
+  }
+
+  let actualName = variableName;
+  if (targetIdx !== -1) {
+    actualName = existing[targetIdx].name || variableName;
+    existing[targetIdx] = {
+      ...existing[targetIdx],
+      value: variableValue,
+      initialValue: variableValue,
+      isSync: true,
+    };
+  } else {
+    existing.push({
+      name: variableName,
+      value: variableValue,
+      initialValue: variableValue,
+      description: 'Synced by Apifox Cookie Sync',
+      isSync: true,
+    });
+  }
+
+  payload.variables = existing;
+  return { payload, actualName };
+}
+
+async function verifyApifoxConnection(overrideToken = null) {
+  const settings = await loadSettings();
+  const effective = overrideToken !== null ? { ...settings, apifoxToken: overrideToken } : settings;
+  if (!effective.apifoxToken) {
+    return { connected: false, reason: 'missing_token' };
+  }
+  const [user, projects] = await Promise.all([
+    callApifoxApi(effective, '/current-user').catch(() => null),
+    callApifoxApi(effective, '/user-projects'),
+  ]);
+  return {
+    connected: true,
+    user: user?.name || user?.username || (user?.id ? `ID:${user.id}` : ''),
+    projectCount: Array.isArray(projects) ? projects.length : 0,
+  };
+}
+
+async function listProjects() {
+  const settings = await loadSettings();
+  const raw = await callApifoxApi(settings, '/user-projects');
+  if (!Array.isArray(raw)) return [];
+  return raw.map((p) => ({
+    id: p.id,
+    name: p.name || '',
+    description: p.description || '',
+  }));
+}
+
+async function listEnvironments(projectId) {
+  const settings = await loadSettings();
+  const raw = await callApifoxApi(settings, `/projects/${projectId}/environments`, { projectId });
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    const baseUrls = item.baseUrls || {};
+    const envType = String(item.type || 'normal');
+    const variables = Array.isArray(item.variables) ? item.variables : [];
+    const variableNames = variables
+      .filter((v) => v && typeof v === 'object' && v.name)
+      .map((v) => String(v.name));
+    return {
+      id: item.id,
+      name: item.name || '',
+      type: envType,
+      isMock: envType !== 'normal' || String(item.name || '').toLowerCase().includes('mock'),
+      baseUrl: item.baseUrl || baseUrls.default || '',
+      baseUrls,
+      variableNames,
+    };
+  });
+}
+
+async function syncRuleToApifox(rule, { trigger = 'manual' } = {}) {
+  const settings = await loadSettings();
+  if (!rule.projectId || !Array.isArray(rule.environments) || rule.environments.length === 0) {
+    throw new Error('请先为该映射绑定 Apifox 项目与至少一个目标环境');
+  }
+
+  const { cookieHeader, count } = await collectCookiesForRule(rule);
+  if (!cookieHeader) {
+    const status = {
+      ok: false,
+      trigger,
+      cookieCount: 0,
+      message: `${rule.sourceDomain} 当前无 Cookie，请先在 Chrome 登录该网站`,
+      updatedAt: new Date().toISOString(),
+    };
+    await updateSyncStatus(rule.id, status);
+    return status;
+  }
+
+  const updated = [];
+  const errors = [];
+  for (const env of rule.environments) {
+    if (!env.id) continue;
+    try {
+      const current = await callApifoxApi(
+        settings,
+        `/projects/${rule.projectId}/environments/${env.id}`,
+        { projectId: rule.projectId }
+      );
+      const { payload, actualName } = buildEnvUpdatePayload(
+        current,
+        rule.variableName || 'Cookie',
+        cookieHeader
+      );
+      await callApifoxApi(settings, `/projects/${rule.projectId}/environments/${env.id}`, {
+        method: 'PUT',
+        projectId: rule.projectId,
+        payload,
+      });
+      updated.push({ environmentId: env.id, environmentName: env.name, variableName: actualName });
+    } catch (err) {
+      errors.push({ environmentId: env.id, environmentName: env.name, error: err.message });
+    }
+  }
+
+  if (errors.length > 0 && updated.length === 0) {
+    const errStatus = {
+      ok: false,
+      trigger,
+      cookieCount: count,
+      message: errors[0].error,
+      updatedAt: new Date().toISOString(),
+    };
+    await updateSyncStatus(rule.id, errStatus);
+    await appendSyncLog({
+      ok: false,
+      ruleName: rule.name,
+      sourceDomain: rule.sourceDomain,
+      trigger,
+      message: errors[0].error,
+    });
+    throw new Error(errors[0].error);
+  }
+
+  const varNames = [...new Set(updated.map((u) => u.variableName).filter(Boolean))];
+  const varLabel = varNames.length ? ` [${varNames.join('/')}]` : '';
+  const message = `已同步 ${updated.length} 个环境${varLabel}（${count} 项 Cookie）${
+    errors.length ? `，失败 ${errors.length} 个` : ''
+  }`;
+
+  const status = {
+    ok: true,
+    trigger,
+    cookieCount: count,
+    message,
+    updated,
+    errors,
+    updatedAt: new Date().toISOString(),
+  };
+  await updateSyncStatus(rule.id, status);
+  await appendSyncLog({
+    ok: true,
+    ruleName: rule.name,
+    sourceDomain: rule.sourceDomain,
+    trigger,
+    message,
+  });
+
+  await chrome.action.setBadgeText({ text: 'OK' });
+  await chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
+
+  return status;
+}
+
+// Auto-sync listener (MV3 safe: state stored in chrome.storage.local + chrome.alarms)
+chrome.cookies.onChanged.addListener(async (changeInfo) => {
+  if (changeInfo.removed) return;
+  const settings = await loadSettings();
+  if (!settings.autoSyncEnabled || !settings.apifoxToken) return;
+
+  const mappings = await loadMappings();
+  const matchedIds = mappings
+    .filter((rule) => rule.enabled && rule.autoSync && cookieDomainMatchesRule(changeInfo.cookie?.domain, rule))
+    .map((rule) => rule.id);
+
+  if (matchedIds.length === 0) return;
+
+  const stored = await chrome.storage.local.get(STORAGE_KEYS.PENDING_AUTO);
+  const nextSet = new Set(Array.isArray(stored[STORAGE_KEYS.PENDING_AUTO]) ? stored[STORAGE_KEYS.PENDING_AUTO] : []);
+  for (const id of matchedIds) nextSet.add(id);
+
+  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: Array.from(nextSet) });
+  await chrome.alarms.create(AUTO_SYNC_ALARM, { when: Date.now() + 3000 });
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name !== AUTO_SYNC_ALARM) return;
+  const stored = await chrome.storage.local.get([STORAGE_KEYS.PENDING_AUTO, STORAGE_KEYS.LAST_AUTO_AT]);
+  const ruleIds = Array.isArray(stored[STORAGE_KEYS.PENDING_AUTO]) ? stored[STORAGE_KEYS.PENDING_AUTO] : [];
+  const lastAt = stored[STORAGE_KEYS.LAST_AUTO_AT] || {};
+  await chrome.storage.local.set({ [STORAGE_KEYS.PENDING_AUTO]: [] });
+  if (ruleIds.length === 0) return;
+
+  const mappings = await loadMappings();
+  const now = Date.now();
+  for (const id of ruleIds) {
+    const rule = mappings.find((r) => r.id === id && r.enabled && r.autoSync);
+    if (!rule) continue;
+    if (now - (lastAt[id] || 0) < AUTO_SYNC_COOLDOWN_MS) continue;
+    lastAt[id] = now;
+    try {
+      await syncRuleToApifox(rule, { trigger: 'auto' });
+    } catch {
+      // Failure persisted in syncStatus & syncLogs
+    }
+  }
+  await chrome.storage.local.set({ [STORAGE_KEYS.LAST_AUTO_AT]: lastAt });
+});
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  (async () => {
+    try {
+      switch (message?.type) {
+        case 'VERIFY_CONNECTION': {
+          const data = await verifyApifoxConnection(message.token ?? null);
+          sendResponse({ ok: true, data });
+          return;
+        }
+        case 'GET_COOKIE_FOR_URL': {
+          const ruleLike = {
+            sourceUrl: message.url || '',
+            sourceDomain: normalizeDomain(message.url || message.domain || ''),
+            pathPrefix: message.pathPrefix || '',
+            cookieKeys: message.cookieKeys || [],
+          };
+          const data = await collectCookiesForRule(ruleLike);
+          sendResponse({ ok: true, data });
+          return;
+        }
+        case 'GET_RULE_COOKIE': {
+          const mappings = await loadMappings();
+          const rule = mappings.find((m) => m.id === message.ruleId);
+          if (!rule) throw new Error('未找到对应的映射规则');
+          const data = await collectCookiesForRule(rule);
+          sendResponse({ ok: true, data });
+          return;
+        }
+        case 'SYNC_RULE': {
+          const mappings = await loadMappings();
+          const rule = mappings.find((m) => m.id === message.ruleId);
+          if (!rule) throw new Error('未找到对应的映射规则');
+          const data = await syncRuleToApifox(rule, { trigger: 'manual' });
+          sendResponse({ ok: true, data });
+          return;
+        }
+        case 'SYNC_ALL': {
+          const mappings = await loadMappings();
+          const results = [];
+          for (const rule of mappings) {
+            if (!rule.enabled) continue;
+            try {
+              const status = await syncRuleToApifox(rule, { trigger: 'manual' });
+              results.push({ ruleId: rule.id, ruleName: rule.name, ...status });
+            } catch (err) {
+              results.push({ ruleId: rule.id, ruleName: rule.name, ok: false, message: err.message });
+            }
+          }
+          sendResponse({ ok: true, data: results });
+          return;
+        }
+        case 'LIST_PROJECTS': {
+          const projects = await listProjects();
+          sendResponse({ ok: true, data: { projects } });
+          return;
+        }
+        case 'LIST_ENVIRONMENTS': {
+          const environments = await listEnvironments(Number(message.projectId));
+          sendResponse({ ok: true, data: { environments } });
+          return;
+        }
+        default:
+          sendResponse({ ok: false, error: `未知消息类型: ${message?.type}` });
+      }
+    } catch (err) {
+      sendResponse({ ok: false, error: err?.message || String(err) });
+    }
+  })();
+  return true;
+});

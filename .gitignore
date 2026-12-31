@@ -1,0 +1,8 @@
+.DS_Store
+*.log
+*.crx
+*.pem
+*.zip
+.env
+.env.*
+config/*.local.json

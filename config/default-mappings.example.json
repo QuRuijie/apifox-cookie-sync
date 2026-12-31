@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 2,
+  "note": "Apifox Cookie Sync 团队共享网址映射模板（不含任何个人 Cookie 或 Token，可在插件「网址映射 → 导入配置」中一键导入）",
+  "mappings": [
+    {
+      "id": "example-app-prod",
+      "name": "示例系统 线上",
+      "envGroup": "prod",
+      "sourceUrl": "https://app.example.com",
+      "sourceDomain": "app.example.com",
+      "pathPrefix": "",
+      "matchSubdomains": true,
+      "projectId": 1000001,
+      "projectName": "Example-App",
+      "environments": [
+        {
+          "id": 2000001,
+          "name": "正式环境",
+          "baseUrl": "https://app.example.com/api"
+        }
+      ],
+      "variableName": "Cookie",
+      "cookieKeys": [],
+      "autoSync": false,
+      "enabled": true
+    },
+    {
+      "id": "example-app-nonprod",
+      "name": "示例系统 线下（Dev/QA 共用）",
+      "envGroup": "nonprod",
+      "sourceUrl": "https://dev.example.com",
+      "sourceDomain": "dev.example.com",
+      "pathPrefix": "",
+      "matchSubdomains": true,
+      "projectId": 1000001,
+      "projectName": "Example-App",
+      "environments": [
+        {
+          "id": 2000002,
+          "name": "Dev环境",
+          "baseUrl": "https://dev.example.com/api"
+        },
+        {
+          "id": 2000003,
+          "name": "QA环境",
+          "baseUrl": "https://qa.example.com/api"
+        },
+        {
+          "id": 2000004,
+          "name": "本地环境",
+          "baseUrl": "http://127.0.0.1:8080/api"
+        }
+      ],
+      "variableName": "Cookie",
+      "cookieKeys": [],
+      "autoSync": true,
+      "enabled": true
+    }
+  ]
+}
