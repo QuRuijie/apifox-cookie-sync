@@ -310,6 +310,8 @@ function renderGroupedMappingsTab() {
         projectName: rule.projectName || (rule.projectId ? `项目 #${rule.projectId}` : '未绑定项目'),
         rules: [],
       });
+    } else if (!groups.get(key).teamName && rule.teamName) {
+      groups.get(key).teamName = rule.teamName;
     }
     groups.get(key).rules.push(rule);
   }
@@ -883,6 +885,7 @@ function bindEvents() {
       state.mappings = await saveMappings(imported);
       renderAllLists();
       showToast(`已导入 ${state.mappings.length} 条映射`, 'ok');
+      await backfillMissingTeamInfo();
     } catch (err) {
       showToast(`导入失败：${err.message}`, 'err');
     }
@@ -926,6 +929,36 @@ function bindEvents() {
   $('btnRefreshLogs').addEventListener('click', renderLogs);
 }
 
+async function backfillMissingTeamInfo() {
+  if (!state.settings.apifoxToken) return;
+  const needBackfill = state.mappings.some((m) => m.projectId && !m.teamName);
+  if (!needBackfill) return;
+
+  if (state.teamsCache.length === 0 || state.projectsCache.length === 0) {
+    await loadTeamsAndProjectsCatalog(true);
+  }
+  if (state.projectsCache.length === 0) return;
+
+  const teamById = new Map(state.teamsCache.map((t) => [Number(t.id), t.name]));
+  const projById = new Map(state.projectsCache.map((p) => [Number(p.id), p]));
+
+  let changed = false;
+  const next = state.mappings.map((rule) => {
+    if (!rule.projectId || rule.teamName) return rule;
+    const proj = projById.get(Number(rule.projectId));
+    if (!proj?.teamId) return rule;
+    const teamName = teamById.get(Number(proj.teamId)) || '';
+    if (!teamName) return rule;
+    changed = true;
+    return { ...rule, teamId: Number(proj.teamId), teamName };
+  });
+
+  if (changed) {
+    state.mappings = await saveMappings(next);
+    renderAllLists();
+  }
+}
+
 async function init() {
   state.settings = await loadSettings();
   state.mappings = await loadMappings();
@@ -938,7 +971,10 @@ async function init() {
   bindEvents();
   await detectCurrentTab();
   renderAllLists();
-  await refreshConnection();
+  const conn = await refreshConnection();
+  if (conn?.connected) {
+    await backfillMissingTeamInfo();
+  }
 }
 
 init().catch((err) => {
